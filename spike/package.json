@@ -1,0 +1,9 @@
+{
+  "name": "orbitcollect-spike",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@stellar/stellar-sdk": "^17.5.0"
+  }
+}
