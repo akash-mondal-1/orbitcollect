@@ -1,0 +1,20 @@
+{
+  "name": "@orbitcollect/indexer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/src/index.js",
+    "dev": "node --watch dist/src/index.js",
+    "sync:once": "node dist/src/index.js --once"
+  },
+  "dependencies": {
+    "@orbitcollect/db": "*",
+    "@orbitcollect/stellar-core": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}
