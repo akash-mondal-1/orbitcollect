@@ -180,9 +180,6 @@ export class SqliteStore implements OrbitStore {
         expires_at TEXT NOT NULL,
         created_at TEXT NOT NULL
       );
-
-      INSERT OR IGNORE INTO indexer_state (id, last_ledger, last_cursor, last_synced_at, last_error, sync_locked_until)
-      VALUES ('default', 0, NULL, NULL, NULL, NULL);
     `);
 
     const cols = this.db.prepare("PRAGMA table_info(indexer_state)").all() as Array<{
@@ -191,6 +188,11 @@ export class SqliteStore implements OrbitStore {
     if (!cols.some((c) => c.name === "sync_locked_until")) {
       this.db.exec("ALTER TABLE indexer_state ADD COLUMN sync_locked_until TEXT NULL;");
     }
+
+    this.db.exec(`
+      INSERT OR IGNORE INTO indexer_state (id, last_ledger, last_cursor, last_synced_at, last_error, sync_locked_until)
+      VALUES ('default', 0, NULL, NULL, NULL, NULL);
+    `);
   }
 
   async close(): Promise<void> {

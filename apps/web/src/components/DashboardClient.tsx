@@ -421,7 +421,7 @@ export function DashboardClient() {
                 </span>
               </div>
               <p className="text-xs text-slate-400">
-                Single Smart Account · Muxed `W...` Invoices · Automated SAC Reconciliation
+                Single Smart Account · Muxed <code className="text-slate-300">W...</code> Invoices · Automated SAC Reconciliation
               </p>
             </div>
           </div>
@@ -547,12 +547,12 @@ export function DashboardClient() {
             {
               step: "03",
               title: "USDC SAC Transfer",
-              desc: "Customers pay the W... address directly; Stellar records `to_muxed_id` in the SAC transfer event.",
+              desc: "Customers pay the W... address directly; Stellar records to_muxed_id in the SAC transfer event.",
             },
             {
               step: "04",
               title: "Idempotent Reconciliation",
-              desc: "The indexer matches `to_muxed_id` to invoices (partial/paid/overpaid) while only the owner can withdraw.",
+              desc: "The indexer matches to_muxed_id to invoices (partial/paid/overpaid) while only the owner can withdraw.",
             },
           ].map((item) => (
             <div
@@ -631,7 +631,7 @@ export function DashboardClient() {
                 : `${formatStroops(vaultData.vault.balanceStroops)} USDC`}
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              On-chain `OrbitCollectVault.balance()`
+              On-chain <code className="text-slate-400">OrbitCollectVault.balance()</code>
             </p>
           </div>
 

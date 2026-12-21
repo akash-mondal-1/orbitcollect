@@ -306,7 +306,7 @@ export function PayClient({ invoiceId }: { invoiceId: string }) {
             <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-slate-300">
-                  Protocol 30 Muxed Deposit Address (`W...`)
+                  Protocol 30 Muxed Deposit Address (<code className="text-cyan-300">W...</code>)
                 </span>
                 <CopyButton value={invoice.muxedAddress} label="Copy W... Address" />
               </div>
@@ -388,10 +388,11 @@ export function PayClient({ invoiceId }: { invoiceId: string }) {
               <QRCodeSVG value={invoice.muxedAddress} size={168} level="M" />
             </div>
             <p className="mt-3 text-center text-xs font-medium text-slate-300">
-              Scan `W...` Muxed Contract Address
+              Scan <code className="text-cyan-300">W...</code> Muxed Contract Address
             </p>
             <p className="mt-1 text-center text-[11px] text-slate-500">
-              Send Testnet USDC (`GBBD47...FLA5`) via Stellar SAC `transfer`. No memo required.
+              Send Testnet USDC (<code className="text-slate-400">GBBD47...FLA5</code>) via Stellar SAC{" "}
+              <code className="text-slate-400">transfer</code>. No memo required.
             </p>
           </div>
         </div>
