@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import {
   encodeMuxedContractAddress,
   reconcileInvoicePayment,
@@ -96,6 +96,7 @@ export class SqliteStore implements OrbitStore {
     if (this.dbPath !== ":memory:") {
       fs.mkdirSync(path.dirname(path.resolve(this.dbPath)), { recursive: true });
     }
+    const { DatabaseSync } = await import("node:sqlite");
     this.db = new DatabaseSync(this.dbPath);
     this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec("PRAGMA foreign_keys = ON;");
