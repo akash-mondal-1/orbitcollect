@@ -2,6 +2,7 @@ import {
   Account,
   Address,
   Contract,
+  StrKey,
   TransactionBuilder,
   nativeToScVal,
   rpc as SorobanRpc,
@@ -349,6 +350,61 @@ export async function buildSacTransferTransactionXdr(params: {
   return prepared.toXDR();
 }
 
+/**
+ * Inspects a parsed Soroban RPC TransactionEnvelope XDR object to confirm it contains
+ * a direct `invokeContract` operation calling `withdraw` on `expectedVaultContractId`.
+ */
+export function hasVaultWithdrawInvocation(
+  envelopeXdrObj: unknown,
+  expectedVaultContractId: string
+): boolean {
+  if (!envelopeXdrObj || typeof envelopeXdrObj !== "object") return false;
+  const env = envelopeXdrObj as {
+    v1?: { tx?: { operations?: Array<Record<string, unknown>> } };
+    feeBump?: {
+      tx?: {
+        innerTx?: {
+          v1?: { tx?: { operations?: Array<Record<string, unknown>> } };
+        };
+      };
+    };
+  };
+
+  const ops =
+    env.v1?.tx?.operations ?? env.feeBump?.tx?.innerTx?.v1?.tx?.operations ?? [];
+
+  for (const op of ops) {
+    const body = op.body as
+      | {
+          invokeHostFunctionOp?: {
+            hostFunction?: {
+              invokeContract?: {
+                contractAddress?: { contractId?: ArrayLike<number> | Record<string, number> };
+                functionName?: string | { toString(): string };
+              };
+            };
+          };
+        }
+      | undefined;
+
+    const ic = body?.invokeHostFunctionOp?.hostFunction?.invokeContract;
+    if (!ic || String(ic.functionName) !== "withdraw") continue;
+
+    const rawCid = ic.contractAddress?.contractId;
+    if (!rawCid) continue;
+    const bytes =
+      rawCid instanceof Uint8Array
+        ? rawCid
+        : Uint8Array.from(Object.values(rawCid));
+    if (bytes.length !== 32) continue;
+
+    if (StrKey.encodeContract(bytes) === expectedVaultContractId) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function verifySubmittedWithdrawTransaction(params: {
   rpcUrl: string;
   txHash: string;
@@ -364,6 +420,17 @@ export async function verifySubmittedWithdrawTransaction(params: {
   const tx = await withRpcRetry(() => server.getTransaction(params.txHash));
   if (tx.status !== SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
     throw new Error(`Withdraw transaction ${params.txHash} status is ${tx.status}`);
+  }
+
+  const envelopeObj =
+    typeof (tx.envelopeXdr as { toXdrObject?: () => unknown })?.toXdrObject === "function"
+      ? (tx.envelopeXdr as { toXdrObject: () => unknown }).toXdrObject()
+      : tx.envelopeXdr;
+
+  if (!hasVaultWithdrawInvocation(envelopeObj, params.expectedVaultContractId)) {
+    throw new Error(
+      `Transaction ${params.txHash} did not invoke withdraw() on vault ${params.expectedVaultContractId}`
+    );
   }
 
   // Inspect SAC transfer event emitted from vault -> recipient inside this tx

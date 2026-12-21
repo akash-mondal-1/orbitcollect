@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { SESSION_COOKIE_NAME, verifyWalletAuthChallenge } from "@/lib/auth";
+import {
+  resolveRequestDomain,
+  SESSION_COOKIE_NAME,
+  verifyWalletAuthChallenge,
+} from "@/lib/auth";
 
 export async function POST(req: NextRequest) {
   try {
@@ -14,9 +18,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const expectedDomain = resolveRequestDomain(req);
     const { sessionToken, address } = await verifyWalletAuthChallenge({
       signedTxXdr: body.signedTxXdr,
       challengeToken: body.challengeToken,
+      expectedDomain,
     });
 
     const res = NextResponse.json({ authenticated: true, address, authMode: "wallet_session" });

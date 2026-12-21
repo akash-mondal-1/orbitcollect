@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   Address,
   Keypair,
+  StrKey,
   nativeToScVal,
   xdr,
 } from "@stellar/stellar-sdk";
@@ -10,6 +11,7 @@ import {
   STELLAR_TESTNET_DEFAULTS,
   decodeMuxedContractAddress,
   encodeMuxedContractAddress,
+  hasVaultWithdrawInvocation,
   isValidMuxedContractAddress,
   parseSacTransferEvent,
   reconcileInvoicePayment,
@@ -154,5 +156,107 @@ describe("Invoice Reconciliation Engine", () => {
     });
     assert.equal(overpaid.newStatus, "OVERPAID");
     assert.equal(overpaid.deltaFromExpectedStroops, 5_000_000n);
+  });
+});
+
+describe("Withdrawal Transaction Envelope Verification", () => {
+  it("accepts withdraw invocation on expected vault contract and rejects unrelated invocations", () => {
+    const vaultId = STELLAR_TESTNET_DEFAULTS.defaultVaultContractId;
+    const otherContractId = STELLAR_TESTNET_DEFAULTS.usdcSacId;
+    const vaultBytes = StrKey.decodeContract(vaultId);
+    const otherBytes = StrKey.decodeContract(otherContractId);
+
+    const validEnvelope = {
+      v1: {
+        tx: {
+          operations: [
+            {
+              body: {
+                invokeHostFunctionOp: {
+                  hostFunction: {
+                    invokeContract: {
+                      contractAddress: { contractId: vaultBytes },
+                      functionName: "withdraw",
+                    },
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+    };
+
+    const wrongFnEnvelope = {
+      v1: {
+        tx: {
+          operations: [
+            {
+              body: {
+                invokeHostFunctionOp: {
+                  hostFunction: {
+                    invokeContract: {
+                      contractAddress: { contractId: vaultBytes },
+                      functionName: "balance",
+                    },
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+    };
+
+    const wrongContractEnvelope = {
+      v1: {
+        tx: {
+          operations: [
+            {
+              body: {
+                invokeHostFunctionOp: {
+                  hostFunction: {
+                    invokeContract: {
+                      contractAddress: { contractId: otherBytes },
+                      functionName: "withdraw",
+                    },
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+    };
+
+    assert.equal(hasVaultWithdrawInvocation(validEnvelope, vaultId), true);
+    assert.equal(
+      hasVaultWithdrawInvocation(
+        {
+          v1: {
+            tx: {
+              operations: [
+                {
+                  body: {
+                    invokeHostFunctionOp: {
+                      hostFunction: {
+                        invokeContract: {
+                          contractAddress: { contractId: vaultBytes },
+                          functionName: { toString: () => "withdraw" },
+                        },
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        },
+        vaultId
+      ),
+      true
+    );
+    assert.equal(hasVaultWithdrawInvocation(wrongFnEnvelope, vaultId), false);
+    assert.equal(hasVaultWithdrawInvocation(wrongContractEnvelope, vaultId), false);
   });
 });

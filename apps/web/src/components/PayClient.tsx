@@ -76,6 +76,24 @@ export function PayClient({ invoiceId }: { invoiceId: string }) {
     loadInvoice();
   }, [loadInvoice]);
 
+  useEffect(() => {
+    if (!invoice || (invoice.status !== "PENDING" && invoice.status !== "PARTIAL")) {
+      return;
+    }
+    const timer = setInterval(async () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        return;
+      }
+      try {
+        await fetch("/api/indexer/sync", { method: "POST" });
+        await loadInvoice();
+      } catch {
+        // Ignore transient background poll errors
+      }
+    }, 10_000);
+    return () => clearInterval(timer);
+  }, [invoice, loadInvoice]);
+
   const handleConnectPayer = async () => {
     try {
       const w = await connectStellarWallet();
@@ -312,6 +330,21 @@ export function PayClient({ invoiceId }: { invoiceId: string }) {
                 </span>
               </div>
             </div>
+
+            {(invoice.status === "PAID" || invoice.status === "OVERPAID") && (
+              <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200">
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                <span>
+                  This invoice is reconciled as <strong>{invoice.status}</strong> on Stellar Testnet.
+                </span>
+              </div>
+            )}
+
+            {(invoice.status === "PENDING" || invoice.status === "PARTIAL") && (
+              <p className="text-[11px] text-slate-500">
+                Watching Stellar Testnet SAC events every 10s for `to_muxed_id = {invoice.muxedId}`.
+              </p>
+            )}
 
             {invoice.status !== "CANCELLED" && (
               <div className="space-y-2.5 pt-1">

@@ -4,6 +4,8 @@ import { getAuthSession } from "@/lib/auth";
 import { getInitializedStore } from "@/lib/db";
 import { getServerConfig } from "@/lib/server-config";
 
+const PUBLIC_SYNC_COOLDOWN_MS = 3000;
+
 export async function POST(req: NextRequest) {
   try {
     const cfg = getServerConfig();
@@ -24,6 +26,29 @@ export async function POST(req: NextRequest) {
       }
     } catch {
       // Empty JSON body is fine for standard sync
+    }
+
+    if (!session.authenticated) {
+      const current = await store.getIndexerState();
+      if (current.lastSyncedAt) {
+        const elapsed = Date.now() - new Date(current.lastSyncedAt).getTime();
+        if (elapsed >= 0 && elapsed < PUBLIC_SYNC_COOLDOWN_MS) {
+          return NextResponse.json({
+            report: {
+              scannedFromLedger: current.lastLedger,
+              latestLedger: current.lastLedger,
+              oldestLedger: current.lastLedger,
+              eventsFetched: 0,
+              processedCount: 0,
+              duplicateCount: 0,
+              unmatchedCount: 0,
+              nextCursor: current.lastCursor,
+              throttledCooldown: true,
+            },
+            indexerState: current,
+          });
+        }
+      }
     }
 
     const report = await syncVaultEventsOnce(store, {

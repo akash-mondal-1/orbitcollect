@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createWalletAuthChallenge } from "@/lib/auth";
+import { createWalletAuthChallenge, resolveRequestDomain } from "@/lib/auth";
 
 export async function POST(req: NextRequest) {
   try {
@@ -7,7 +7,8 @@ export async function POST(req: NextRequest) {
     if (!body.address) {
       return NextResponse.json({ error: "address is required" }, { status: 400 });
     }
-    const challenge = await createWalletAuthChallenge(body.address.trim());
+    const domain = resolveRequestDomain(req);
+    const challenge = await createWalletAuthChallenge(body.address.trim(), domain);
     return NextResponse.json(challenge);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

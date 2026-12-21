@@ -1,5 +1,5 @@
 -- ORBITCOLLECT PostgreSQL / Supabase Schema
--- Run via Supabase SQL Editor or psql against your database.
+-- Safe to re-run (idempotent DDL). Run via Supabase SQL Editor or psql.
 
 CREATE TABLE IF NOT EXISTS invoices (
   id TEXT PRIMARY KEY,
@@ -64,8 +64,12 @@ CREATE TABLE IF NOT EXISTS indexer_state (
   last_ledger BIGINT NOT NULL DEFAULT 0,
   last_cursor TEXT NULL,
   last_synced_at TIMESTAMPTZ NULL,
-  last_error TEXT NULL
+  last_error TEXT NULL,
+  sync_locked_until TIMESTAMPTZ NULL
 );
+
+ALTER TABLE indexer_state
+  ADD COLUMN IF NOT EXISTS sync_locked_until TIMESTAMPTZ NULL;
 
 CREATE TABLE IF NOT EXISTS audit_logs (
   id TEXT PRIMARY KEY,
@@ -78,3 +82,24 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 
 CREATE INDEX IF NOT EXISTS idx_audit_logs_entity ON audit_logs (entity_type, entity_id);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs (created_at DESC);
+
+CREATE TABLE IF NOT EXISTS used_auth_nonces (
+  nonce TEXT PRIMARY KEY,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_used_auth_nonces_expires ON used_auth_nonces (expires_at);
+
+INSERT INTO indexer_state (id, last_ledger, last_cursor, last_synced_at, last_error)
+VALUES ('default', 0, NULL, NULL, NULL)
+ON CONFLICT (id) DO NOTHING;
+
+-- Lock down Supabase PostgREST Data API (anon / authenticated JWT roles)
+-- All application database access runs strictly server-side via DATABASE_URL.
+ALTER TABLE invoices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE payments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE withdrawals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE indexer_state ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE used_auth_nonces ENABLE ROW LEVEL SECURITY;

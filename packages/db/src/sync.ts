@@ -21,6 +21,7 @@ export interface SyncReport {
   duplicateCount: number;
   unmatchedCount: number;
   nextCursor: string | null;
+  skippedDueToLock?: boolean;
 }
 
 export function getEnvSyncConfig(): SyncConfig {
@@ -38,7 +39,8 @@ let inFlightSync: Promise<SyncReport> | null = null;
 
 /**
  * Synchronizes incoming SAC transfer events targeting the configured vault contract.
- * Safe for concurrent calls (deduplicates in-flight runs in-process) and idempotent across restarts.
+ * Uses both in-process deduplication and a database lease lock so concurrent
+ * serverless invocations or workers never race on checkpoints.
  */
 export async function syncVaultEventsOnce(
   store: OrbitStore,
@@ -49,7 +51,22 @@ export async function syncVaultEventsOnce(
   }
 
   inFlightSync = (async () => {
+    const acquired = await store.acquireIndexerLock(30_000);
     const state = await store.getIndexerState();
+    if (!acquired) {
+      return {
+        scannedFromLedger: state.lastLedger || null,
+        latestLedger: state.lastLedger,
+        oldestLedger: state.lastLedger,
+        eventsFetched: 0,
+        processedCount: 0,
+        duplicateCount: 0,
+        unmatchedCount: 0,
+        nextCursor: state.lastCursor,
+        skippedDueToLock: true,
+      };
+    }
+
     try {
       const startLedger =
         config.startLedger !== undefined
@@ -107,6 +124,7 @@ export async function syncVaultEventsOnce(
       });
       throw err;
     } finally {
+      await store.releaseIndexerLock().catch(() => {});
       inFlightSync = null;
     }
   })();

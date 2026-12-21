@@ -9,7 +9,8 @@ export async function GET(req: NextRequest) {
     const limitParam = req.nextUrl.searchParams.get("limit");
     const invoiceId = req.nextUrl.searchParams.get("invoiceId") || undefined;
     const limit = Math.min(200, Math.max(1, Number(limitParam || "50")));
-    const payments = await store.listPayments(limit, invoiceId);
+    const rawPayments = await store.listPayments(limit, invoiceId);
+    const payments = rawPayments.map(({ rawEventJson: _raw, ...rest }) => rest);
     return NextResponse.json({ payments });
   } catch (err) {
     return NextResponse.json(

@@ -531,6 +531,45 @@ export function DashboardClient() {
           </div>
         )}
 
+        {/* 60-Second Protocol 30 Architecture Guide */}
+        <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            {
+              step: "01",
+              title: "Single Smart Vault (C...)",
+              desc: "All merchant USDC settles into one Soroban contract instead of deploying per-invoice contracts.",
+            },
+            {
+              step: "02",
+              title: "Unique W... Per Invoice",
+              desc: "Each invoice gets a distinct uint64 muxed ID encoded into a Protocol 30 W... deposit address.",
+            },
+            {
+              step: "03",
+              title: "USDC SAC Transfer",
+              desc: "Customers pay the W... address directly; Stellar records `to_muxed_id` in the SAC transfer event.",
+            },
+            {
+              step: "04",
+              title: "Idempotent Reconciliation",
+              desc: "The indexer matches `to_muxed_id` to invoices (partial/paid/overpaid) while only the owner can withdraw.",
+            },
+          ].map((item) => (
+            <div
+              key={item.step}
+              className="rounded-xl border border-slate-800/70 bg-[#0a101d] px-3.5 py-3"
+            >
+              <div className="flex items-center gap-2">
+                <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-cyan-300">
+                  {item.step}
+                </span>
+                <span className="text-xs font-semibold text-slate-200">{item.title}</span>
+              </div>
+              <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">{item.desc}</p>
+            </div>
+          ))}
+        </section>
+
         {/* Architecture & Contract Info Strip */}
         {vaultData && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800/80 bg-[#0c1220] px-4 py-3 text-xs text-slate-300">
@@ -760,13 +799,36 @@ export function DashboardClient() {
                           </div>
                         </td>
                         <td className="px-4 py-3 text-right font-mono tabular-nums">
-                          <span className="text-white">
-                            {formatStroops(inv.receivedAmountStroops)}
-                          </span>
-                          <span className="text-slate-500">
-                            {" "}
-                            / {formatStroops(inv.expectedAmountStroops)} USDC
-                          </span>
+                          <div>
+                            <span className="text-white">
+                              {formatStroops(inv.receivedAmountStroops)}
+                            </span>
+                            <span className="text-slate-500">
+                              {" "}
+                              / {formatStroops(inv.expectedAmountStroops)} USDC
+                            </span>
+                          </div>
+                          {(() => {
+                            const exp = Number(inv.expectedAmountStroops);
+                            const rec = Number(inv.receivedAmountStroops);
+                            const pct = exp > 0 ? Math.min(100, Math.round((rec / exp) * 100)) : 0;
+                            const barColor =
+                              inv.status === "PAID"
+                                ? "bg-emerald-400"
+                                : inv.status === "OVERPAID"
+                                  ? "bg-violet-400"
+                                  : inv.status === "PARTIAL"
+                                    ? "bg-sky-400"
+                                    : "bg-slate-700";
+                            return (
+                              <div className="ml-auto mt-1.5 h-1 w-28 overflow-hidden rounded-full bg-slate-800">
+                                <div
+                                  className={`h-full transition-all ${barColor}`}
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td className="px-4 py-3">
                           <StatusBadge status={inv.status} />

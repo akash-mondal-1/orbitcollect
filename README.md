@@ -26,6 +26,17 @@ Merchants, marketplaces, payment platforms, and NGOs accepting USDC on smart con
 - Small & medium businesses invoicing in USDC
 - Donation platforms and NGOs attributing donor campaigns without deploying per-campaign contracts
 
+### Market Fit & Ecosystem Comparison
+
+| Approach | Custody & Contract Model | Attribution Mechanism | What ORBITCOLLECT Adds |
+|---|---|---|---|
+| **Classic Stellar Muxed (`M...`)** | Classic `G...` account (no Soroban programmable vault) | 64-bit muxed ID on classic payments | Extends multiplexing to a **Soroban smart-account vault (`C...`)** using Protocol 30 `W...` addresses + complete invoice ledger & reconciliation workflow |
+| **Per-Invoice Smart Contracts** | One contract deployed per invoice/customer | Separate contract addresses | Eliminates per-invoice contract deployment overhead and keeps all settled USDC pooled in one treasury vault |
+| **Request Finance** | Multi-chain EVM SaaS invoicing platform | Request Network payment references | Native Stellar Protocol 30 self-custodial architecture with sub-5s Testnet finality & zero SaaS lock-in |
+| **Coinbase Commerce / Business** | Custodial gateway accounts | Gateway-managed deposit addresses | Self-custodial Soroban vault (`owner.require_auth()`) with no custodian or platform percentage fee |
+
+*(Note: ORBITCOLLECT does not claim to have invented muxed addresses; Protocol 30 / CAP-84 provides the underlying `W...` capability, while ORBITCOLLECT turns it into a verifiable merchant invoicing and reconciliation workflow.)*
+
 ---
 
 ## 3. Product Architecture
@@ -65,13 +76,13 @@ Merchants, marketplaces, payment platforms, and NGOs accepting USDC on smart con
 | Protocol 30 `W...` muxed address encode/decode/validation | Completed & Tested | Implemented in `@orbitcollect/stellar-core` (`StrKey.encodeMuxedContract`) |
 | Soroban `OrbitCollectVault` smart contract (`soroban-sdk 30.0.0`) | Completed, Tested & Deployed | Deployed on Stellar Testnet (`CBZAE6...OYRPAK`); 5/5 unit tests pass |
 | Wallet connection (`@creit.tech/stellar-wallets-kit` v2.8.0) | Implemented | Supports Freighter, xBull, Albedo, etc. (client-side only) |
-| Merchant authentication (SEP-10 style challenge + API key) | Completed & Tested | Ed25519 tx-hash signature verification against on-chain `vault.owner()` |
+| Merchant authentication (SEP-10 style challenge + API key) | Completed & Tested | Domain-bound, single-use nonce Ed25519 tx-hash challenge (`sequence=0`) against on-chain `vault.owner()` |
 | Invoice creation & unique `uint64` muxed ID allocation | Completed & Tested | DB `UNIQUE` constraints prevent muxed ID or `W...` collisions |
-| Payment indexer (RPC `getEvents`, pagination, cursor, idempotency) | Completed & Tested | Runs both via `POST /api/indexer/sync` and standalone `apps/indexer` daemon |
+| Payment indexer (RPC `getEvents`, pagination, cursor, idempotency) | Completed & Tested | DB lease-locked sync via `POST /api/indexer/sync`, `/pay/[id]` auto-poll, `GET /api/cron/sync`, and standalone `apps/indexer` |
 | Automatic reconciliation (`PENDING`, `PARTIAL`, `PAID`, `OVERPAID`) | Completed & Tested | Exact integer stroop math; audit trail per event |
-| Owner-authorized withdrawals + on-chain tx verification | Completed & Tested | Contract enforces `owner.require_auth()`; API verifies tx via RPC before recording |
-| Shareable `/pay/[id]` checkout & QR code page | Completed | Displays QR code, copyable `W...` address, wallet pay button, and CLI command |
-| Public cloud deployment (Vercel + Supabase) | Not yet deployed | Supabase schema (`supabase/migrations/001_init.sql`) and `PostgresStore` are ready; requires your Supabase/Vercel credentials to deploy |
+| Owner-authorized withdrawals + on-chain tx verification | Completed & Tested | Contract enforces `owner.require_auth()`; API verifies `withdraw()` envelope invocation + SAC outflow event via RPC |
+| Shareable `/pay/[id]` checkout & QR code page | Completed | Displays QR code, copyable `W...` address, 10s Testnet auto-check, wallet pay button, and CLI command |
+| Public cloud deployment (Vercel + Supabase) | Ready / Pending Credentials | `PostgresStore` + RLS-hardened [`supabase/migrations/001_init.sql`](supabase/migrations/001_init.sql) ready; requires live Supabase `DATABASE_URL` & Vercel project authorization |
 
 ---
 
@@ -131,8 +142,8 @@ Never commit `.env`, secret seeds, or `*.secret.json` files.
 
 ```bash
 # 1. Clone and install workspace dependencies
-git clone <YOUR_PUBLIC_REPO_URL>
-cd ORBITCOLLECT
+git clone https://github.com/akash-mondal-1/orbitcollect.git
+cd orbitcollect
 npm install
 
 # 2. Configure environment
@@ -191,6 +202,18 @@ For local development with hot reload:
 npm run dev
 ```
 
+### Serverless Deployment (Vercel + Supabase)
+Vercel serverless functions do not run a permanent background worker. In serverless deployments, ORBITCOLLECT uses a **bounded, DB-lease-locked sync model**:
+1. **Checkout Auto-Poll:** `/pay/[id]` polls `POST /api/indexer/sync` every 10s while waiting on a `PENDING` or `PARTIAL` invoice.
+2. **Manual Trigger:** The dashboard **Sync Testnet Events** button invokes `POST /api/indexer/sync` (with a 3s public cooldown).
+3. **Scheduled Trigger:** `GET /api/cron/sync` (protected by `Authorization: Bearer $CRON_SECRET`) can be triggered by Vercel Cron (Pro plan) or an external scheduler (e.g., GitHub Actions / cron-job.org).
+4. **Optional Continuous Worker:** Self-host `apps/indexer` on any Node.js worker host alongside `DATABASE_URL` for sub-10s continuous polling.
+
+Configure Vercel with:
+- **Root Directory:** `.` (monorepo root) or `apps/web` with workspace build `npm run build`
+- **Build Command:** `npm run build --workspace=packages/stellar-core && npm run build --workspace=apps/web`
+- **Server Env Vars:** `DATABASE_URL` (use Supabase Session/Transaction Pooler URI), `AUTH_SESSION_SECRET`, `MERCHANT_API_KEY`, `CRON_SECRET`, plus Stellar Testnet vars from `.env.example`.
+
 ---
 
 ## 11. Running Tests & End-to-End Verification
@@ -200,12 +223,11 @@ npm run dev
 # 1. Soroban smart contract unit tests (5 tests)
 npm run test:contract
 
-# 2. Stellar Core & DB/Reconciliation unit tests (7 tests)
-npm run test --workspace=packages/stellar-core
-npm run test --workspace=packages/db
+# 2. Stellar Core (7 tests), DB/Reconciliation (2 tests), & Web TypeScript check
+npm run test
 
-# 3. TypeScript check for web app
-npm run test --workspace=apps/web
+# 3. Optional: Run the DB suite directly against live PostgreSQL / Supabase
+TEST_DATABASE_URL="postgresql://..." npm run test --workspace=packages/db
 ```
 
 ### Full Live Stellar Testnet End-to-End Demo
@@ -254,7 +276,12 @@ All identifiers below were genuinely generated, executed, and verified on **Stel
 
 ---
 
-## 13. Security Considerations & Known Limitations
+## 13. Security Considerations, Evidence & Known Limitations
+
+Detailed documentation:
+- **Full On-Chain Evidence & Verification Commands:** [`docs/ONCHAIN_EVIDENCE.md`](docs/ONCHAIN_EVIDENCE.md)
+- **Security Architecture & Threat Model:** [`SECURITY.md`](SECURITY.md)
+- **License:** [`LICENSE`](LICENSE) (MIT)
 
 ### Security Controls
 - **No Private Keys in DB or Frontend:** Client env vars contain only public contract/network identifiers. Signing happens exclusively in the user's Stellar wallet via `@creit.tech/stellar-wallets-kit` (or in local CLI test scripts with gitignored ephemeral Testnet files).

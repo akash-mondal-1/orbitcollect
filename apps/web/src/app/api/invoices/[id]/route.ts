@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireMerchantAuth } from "@/lib/auth";
+import { getAuthSession, requireMerchantAuth } from "@/lib/auth";
 import { getInitializedStore } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
@@ -15,10 +15,13 @@ export async function GET(
     if (!invoice) {
       return NextResponse.json({ error: "Invoice not found" }, { status: 404 });
     }
-    const [payments, auditLogs] = await Promise.all([
+    const session = await getAuthSession(req);
+    const [rawPayments, auditLogs] = await Promise.all([
       store.listPayments(100, invoice.id),
-      store.listAuditLogs(50, invoice.id),
+      session.authenticated ? store.listAuditLogs(50, invoice.id) : Promise.resolve([]),
     ]);
+
+    const payments = rawPayments.map(({ rawEventJson: _raw, ...rest }) => rest);
 
     return NextResponse.json({ invoice, payments, auditLogs });
   } catch (err) {

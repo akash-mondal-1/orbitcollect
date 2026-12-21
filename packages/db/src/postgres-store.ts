@@ -87,9 +87,19 @@ export class PostgresStore implements OrbitStore {
   private initialized = false;
 
   constructor(connectionString: string) {
+    const needsSsl =
+      /supabase|pooler|sslmode=require/i.test(connectionString) &&
+      !/localhost|127\.0\.0\.1/i.test(connectionString);
+
     this.pool = new Pool({
       connectionString,
-      max: 10,
+      max: Number(process.env.PG_POOL_MAX || "5"),
+      idleTimeoutMillis: 20_000,
+      connectionTimeoutMillis: 10_000,
+      ssl: needsSsl ? { rejectUnauthorized: false } : undefined,
+    });
+    this.pool.on("error", (err) => {
+      console.error("[orbitcollect-db] Unexpected PostgreSQL pool error:", err.message);
     });
   }
 
@@ -170,8 +180,12 @@ export class PostgresStore implements OrbitStore {
         last_ledger BIGINT NOT NULL DEFAULT 0,
         last_cursor TEXT NULL,
         last_synced_at TIMESTAMPTZ NULL,
-        last_error TEXT NULL
+        last_error TEXT NULL,
+        sync_locked_until TIMESTAMPTZ NULL
       );
+
+      ALTER TABLE indexer_state
+        ADD COLUMN IF NOT EXISTS sync_locked_until TIMESTAMPTZ NULL;
 
       CREATE TABLE IF NOT EXISTS audit_logs (
         id TEXT PRIMARY KEY,
@@ -182,9 +196,22 @@ export class PostgresStore implements OrbitStore {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
 
+      CREATE TABLE IF NOT EXISTS used_auth_nonces (
+        nonce TEXT PRIMARY KEY,
+        expires_at TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
       INSERT INTO indexer_state (id, last_ledger, last_cursor, last_synced_at, last_error)
       VALUES ('default', 0, NULL, NULL, NULL)
       ON CONFLICT (id) DO NOTHING;
+
+      ALTER TABLE invoices ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE payments ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE withdrawals ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE indexer_state ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE used_auth_nonces ENABLE ROW LEVEL SECURITY;
     `);
     this.initialized = true;
   }
@@ -679,5 +706,41 @@ export class PostgresStore implements OrbitStore {
       verifiedPaymentCount,
       unmatchedPaymentCount,
     };
+  }
+
+  async consumeAuthNonce(nonce: string, expiresAtIso: string): Promise<boolean> {
+    return this.withTx(async (client) => {
+      await client.query("DELETE FROM used_auth_nonces WHERE expires_at < NOW()");
+      const res = await client.query(
+        `
+        INSERT INTO used_auth_nonces (nonce, expires_at)
+        VALUES ($1, $2)
+        ON CONFLICT (nonce) DO NOTHING
+        RETURNING nonce
+        `,
+        [nonce, expiresAtIso]
+      );
+      return (res.rowCount ?? 0) === 1;
+    });
+  }
+
+  async acquireIndexerLock(ttlMs: number): Promise<boolean> {
+    const res = await this.pool.query(
+      `
+      UPDATE indexer_state
+      SET sync_locked_until = NOW() + ($1::bigint * INTERVAL '1 millisecond')
+      WHERE id = 'default'
+        AND (sync_locked_until IS NULL OR sync_locked_until < NOW())
+      RETURNING id
+      `,
+      [ttlMs]
+    );
+    return (res.rowCount ?? 0) === 1;
+  }
+
+  async releaseIndexerLock(): Promise<void> {
+    await this.pool.query(
+      "UPDATE indexer_state SET sync_locked_until = NULL WHERE id = 'default'"
+    );
   }
 }

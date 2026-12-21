@@ -4,9 +4,10 @@ import {
   STELLAR_TESTNET_DEFAULTS,
   type ParsedSacTransferEvent,
 } from "@orbitcollect/stellar-core";
-import { SqliteStore } from "../src/index.js";
+import { PostgresStore, SqliteStore, type OrbitStore } from "../src/index.js";
 
 const SAMPLE_PAYER = "GBKCF7LQJFWLZQW3UPSS77TSKYST4CKA2YLEW6KUYU3FH4X546CR6LSQ";
+const SAMPLE_RECIPIENT = "GBZHERUI7KMISXENDTFLUZDUOF5F3YSUAGM2KGC3TJ2E7BLSGMY2PL5W";
 
 function makeEvent(overrides: Partial<ParsedSacTransferEvent> = {}): ParsedSacTransferEvent {
   return {
@@ -28,95 +29,135 @@ function makeEvent(overrides: Partial<ParsedSacTransferEvent> = {}): ParsedSacTr
   };
 }
 
-describe("SqliteStore Invoice, Idempotency & Reconciliation", () => {
-  let store: SqliteStore;
+function defineStoreTests(label: string, createStore: () => OrbitStore) {
+  describe(`${label} Invoice, Idempotency, Concurrency & Auth Nonces`, () => {
+    let store: OrbitStore;
 
-  beforeEach(async () => {
-    store = new SqliteStore(":memory:");
-    await store.init();
-  });
-
-  afterEach(async () => {
-    await store.close();
-  });
-
-  it("prevents duplicate muxed IDs and tracks partial -> paid -> overpaid idempotently", async () => {
-    const inv = await store.createInvoice({
-      referenceCode: "INV-2026-0001",
-      customerLabel: "Acme Labs",
-      description: "API Subscription",
-      expectedAmountStroops: 25_000_000n,
-      assetCode: STELLAR_TESTNET_DEFAULTS.usdcCode,
-      assetIssuer: STELLAR_TESTNET_DEFAULTS.usdcIssuer,
-      tokenContractId: STELLAR_TESTNET_DEFAULTS.usdcSacId,
-      vaultContractId: STELLAR_TESTNET_DEFAULTS.defaultVaultContractId,
-      muxedId: 100001n,
+    beforeEach(async () => {
+      store = createStore();
+      await store.init();
     });
 
-    assert.equal(inv.status, "PENDING");
-    assert.equal(inv.muxedAddress.startsWith("W"), true);
+    afterEach(async () => {
+      await store.close();
+    });
 
-    await assert.rejects(() =>
-      store.createInvoice({
-        referenceCode: "INV-2026-0002",
-        customerLabel: "Dup",
-        description: "Dup muxed ID",
-        expectedAmountStroops: 10_000_000n,
+    it("prevents duplicate muxed IDs and tracks partial -> paid -> overpaid idempotently", async () => {
+      const suffix = Math.random().toString(36).slice(2, 8);
+      const muxId = 100_000n + BigInt(Math.floor(Math.random() * 800_000));
+
+      const inv = await store.createInvoice({
+        referenceCode: `INV-TEST-${suffix}`,
+        customerLabel: "Acme Labs",
+        description: "API Subscription",
+        expectedAmountStroops: 25_000_000n,
         assetCode: STELLAR_TESTNET_DEFAULTS.usdcCode,
         assetIssuer: STELLAR_TESTNET_DEFAULTS.usdcIssuer,
         tokenContractId: STELLAR_TESTNET_DEFAULTS.usdcSacId,
         vaultContractId: STELLAR_TESTNET_DEFAULTS.defaultVaultContractId,
-        muxedId: 100001n,
-      })
-    );
+        muxedId: muxId,
+      });
 
-    const ev1 = makeEvent({
-      eventId: "ev-1",
-      amountStroops: 10_000_000n,
-      toMuxedId: 100001n,
+      assert.equal(inv.status, "PENDING");
+      assert.equal(inv.muxedAddress.startsWith("W"), true);
+
+      await assert.rejects(() =>
+        store.createInvoice({
+          referenceCode: `INV-DUP-${suffix}`,
+          customerLabel: "Dup",
+          description: "Dup muxed ID",
+          expectedAmountStroops: 10_000_000n,
+          assetCode: STELLAR_TESTNET_DEFAULTS.usdcCode,
+          assetIssuer: STELLAR_TESTNET_DEFAULTS.usdcIssuer,
+          tokenContractId: STELLAR_TESTNET_DEFAULTS.usdcSacId,
+          vaultContractId: STELLAR_TESTNET_DEFAULTS.defaultVaultContractId,
+          muxedId: muxId,
+        })
+      );
+
+      const ev1 = makeEvent({
+        eventId: `ev-1-${suffix}`,
+        amountStroops: 10_000_000n,
+        toMuxedId: muxId,
+      });
+      const res1 = await store.ingestTransferEvent(ev1);
+      assert.equal(res1.outcome, "PROCESSED");
+      assert.equal(res1.invoice?.status, "PARTIAL");
+      assert.equal(res1.invoice?.receivedAmountStroops, "10000000");
+
+      // Concurrent/duplicate replay of identical eventId must not double-credit
+      const [dupA, dupB] = await Promise.all([
+        store.ingestTransferEvent(ev1),
+        store.ingestTransferEvent(ev1),
+      ]);
+      assert.equal(dupA.outcome, "DUPLICATE");
+      assert.equal(dupB.outcome, "DUPLICATE");
+      assert.equal(dupA.invoice?.receivedAmountStroops, "10000000");
+
+      const ev2 = makeEvent({
+        eventId: `ev-2-${suffix}`,
+        amountStroops: 15_000_000n,
+        toMuxedId: muxId,
+      });
+      const res2 = await store.ingestTransferEvent(ev2);
+      assert.equal(res2.outcome, "PROCESSED");
+      assert.equal(res2.invoice?.status, "PAID");
+      assert.equal(res2.invoice?.receivedAmountStroops, "25000000");
+
+      const ev3 = makeEvent({
+        eventId: `ev-3-${suffix}`,
+        amountStroops: 5_000_000n,
+        toMuxedId: muxId,
+      });
+      const res3 = await store.ingestTransferEvent(ev3);
+      assert.equal(res3.outcome, "PROCESSED");
+      assert.equal(res3.invoice?.status, "OVERPAID");
+      assert.equal(res3.invoice?.receivedAmountStroops, "30000000");
+
+      const unmatched = await store.ingestTransferEvent(
+        makeEvent({ eventId: `ev-4-${suffix}`, toMuxedId: 999999999n })
+      );
+      assert.equal(unmatched.outcome, "UNMATCHED");
+      assert.equal(unmatched.payment.verificationStatus, "UNMATCHED");
+
+      const wd = await store.recordWithdrawal({
+        txHash: `wd-${suffix}`.padEnd(64, "a"),
+        ledger: 6265304,
+        vaultContractId: STELLAR_TESTNET_DEFAULTS.defaultVaultContractId,
+        tokenContractId: STELLAR_TESTNET_DEFAULTS.usdcSacId,
+        recipientAddress: SAMPLE_RECIPIENT,
+        amountStroops: 10_000_000n,
+      });
+      assert.equal(wd.status, "CONFIRMED");
+
+      const metrics = await store.getDashboardMetrics();
+      assert.ok(metrics.totalInvoices >= 1);
+      assert.ok(metrics.verifiedPaymentCount >= 3);
     });
-    const res1 = await store.ingestTransferEvent(ev1);
-    assert.equal(res1.outcome, "PROCESSED");
-    assert.equal(res1.invoice?.status, "PARTIAL");
-    assert.equal(res1.invoice?.receivedAmountStroops, "10000000");
 
-    // Replaying identical eventId must be a no-op duplicate
-    const dup = await store.ingestTransferEvent(ev1);
-    assert.equal(dup.outcome, "DUPLICATE");
-    assert.equal(dup.invoice?.receivedAmountStroops, "10000000");
+    it("enforces single-use auth nonces and mutual exclusion on indexer lock", async () => {
+      const nonce = `nonce-${Math.random().toString(36).slice(2)}`;
+      const exp = new Date(Date.now() + 60_000).toISOString();
 
-    const ev2 = makeEvent({
-      eventId: "ev-2",
-      amountStroops: 15_000_000n,
-      toMuxedId: 100001n,
+      assert.equal(await store.consumeAuthNonce(nonce, exp), true);
+      assert.equal(await store.consumeAuthNonce(nonce, exp), false);
+
+      const lock1 = await store.acquireIndexerLock(30_000);
+      const lock2 = await store.acquireIndexerLock(30_000);
+      assert.equal(lock1, true);
+      assert.equal(lock2, false);
+
+      await store.releaseIndexerLock();
+      const lock3 = await store.acquireIndexerLock(30_000);
+      assert.equal(lock3, true);
+      await store.releaseIndexerLock();
     });
-    const res2 = await store.ingestTransferEvent(ev2);
-    assert.equal(res2.outcome, "PROCESSED");
-    assert.equal(res2.invoice?.status, "PAID");
-    assert.equal(res2.invoice?.receivedAmountStroops, "25000000");
-
-    const ev3 = makeEvent({
-      eventId: "ev-3",
-      amountStroops: 5_000_000n,
-      toMuxedId: 100001n,
-    });
-    const res3 = await store.ingestTransferEvent(ev3);
-    assert.equal(res3.outcome, "PROCESSED");
-    assert.equal(res3.invoice?.status, "OVERPAID");
-    assert.equal(res3.invoice?.receivedAmountStroops, "30000000");
-
-    // Unmatched muxed ID is still logged cleanly
-    const unmatched = await store.ingestTransferEvent(
-      makeEvent({ eventId: "ev-4", toMuxedId: 999999n })
-    );
-    assert.equal(unmatched.outcome, "UNMATCHED");
-    assert.equal(unmatched.payment.verificationStatus, "UNMATCHED");
-
-    const metrics = await store.getDashboardMetrics();
-    assert.equal(metrics.totalInvoices, 1);
-    assert.equal(metrics.overpaidInvoices, 1);
-    assert.equal(metrics.verifiedPaymentCount, 3);
-    assert.equal(metrics.unmatchedPaymentCount, 1);
-    assert.equal(metrics.totalVerifiedCollectedStroops, "30000000");
   });
-});
+}
+
+defineStoreTests("SqliteStore", () => new SqliteStore(":memory:"));
+
+const pgTestUrl = process.env.TEST_DATABASE_URL?.trim();
+if (pgTestUrl) {
+  defineStoreTests("PostgresStore", () => new PostgresStore(pgTestUrl));
+}

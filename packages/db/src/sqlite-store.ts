@@ -162,7 +162,8 @@ export class SqliteStore implements OrbitStore {
         last_ledger INTEGER NOT NULL DEFAULT 0,
         last_cursor TEXT NULL,
         last_synced_at TEXT NULL,
-        last_error TEXT NULL
+        last_error TEXT NULL,
+        sync_locked_until TEXT NULL
       );
 
       CREATE TABLE IF NOT EXISTS audit_logs (
@@ -174,9 +175,22 @@ export class SqliteStore implements OrbitStore {
         created_at TEXT NOT NULL
       );
 
-      INSERT OR IGNORE INTO indexer_state (id, last_ledger, last_cursor, last_synced_at, last_error)
-      VALUES ('default', 0, NULL, NULL, NULL);
+      CREATE TABLE IF NOT EXISTS used_auth_nonces (
+        nonce TEXT PRIMARY KEY,
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      INSERT OR IGNORE INTO indexer_state (id, last_ledger, last_cursor, last_synced_at, last_error, sync_locked_until)
+      VALUES ('default', 0, NULL, NULL, NULL, NULL);
     `);
+
+    const cols = this.db.prepare("PRAGMA table_info(indexer_state)").all() as Array<{
+      name?: string;
+    }>;
+    if (!cols.some((c) => c.name === "sync_locked_until")) {
+      this.db.exec("ALTER TABLE indexer_state ADD COLUMN sync_locked_until TEXT NULL;");
+    }
   }
 
   async close(): Promise<void> {
@@ -717,5 +731,47 @@ export class SqliteStore implements OrbitStore {
       verifiedPaymentCount,
       unmatchedPaymentCount,
     };
+  }
+
+  async consumeAuthNonce(nonce: string, expiresAtIso: string): Promise<boolean> {
+    const db = this.conn();
+    const nowIso = new Date().toISOString();
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.prepare("DELETE FROM used_auth_nonces WHERE expires_at < ?").run(nowIso);
+      const res = db
+        .prepare(
+          "INSERT OR IGNORE INTO used_auth_nonces (nonce, expires_at, created_at) VALUES (?, ?, ?)"
+        )
+        .run(nonce, expiresAtIso, nowIso);
+      db.exec("COMMIT");
+      return Number(res.changes) === 1;
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+
+  async acquireIndexerLock(ttlMs: number): Promise<boolean> {
+    const db = this.conn();
+    const nowIso = new Date().toISOString();
+    const untilIso = new Date(Date.now() + ttlMs).toISOString();
+    const res = db
+      .prepare(
+        `
+        UPDATE indexer_state
+        SET sync_locked_until = ?
+        WHERE id = 'default'
+          AND (sync_locked_until IS NULL OR sync_locked_until < ?)
+      `
+      )
+      .run(untilIso, nowIso);
+    return Number(res.changes) === 1;
+  }
+
+  async releaseIndexerLock(): Promise<void> {
+    this.conn()
+      .prepare("UPDATE indexer_state SET sync_locked_until = NULL WHERE id = 'default'")
+      .run();
   }
 }

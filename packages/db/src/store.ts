@@ -50,4 +50,8 @@ export interface OrbitStore {
 
   listAuditLogs(limit?: number, entityId?: string): Promise<AuditLogRecord[]>;
   getDashboardMetrics(): Promise<DashboardMetrics>;
+
+  consumeAuthNonce(nonce: string, expiresAtIso: string): Promise<boolean>;
+  acquireIndexerLock(ttlMs: number): Promise<boolean>;
+  releaseIndexerLock(): Promise<void>;
 }

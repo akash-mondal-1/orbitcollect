@@ -12,16 +12,36 @@ import {
   isValidStellarAccountAddress,
   readVaultOnChainState,
 } from "@orbitcollect/stellar-core";
+import { getInitializedStore } from "./db";
 import { getServerConfig, getSessionSecret } from "./server-config";
 
 export const SESSION_COOKIE_NAME = "orbitcollect_session";
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const OWNER_CACHE_TTL_MS = 15 * 1000;
+
+let cachedOwner: { owner: string; fetchedAt: number } | null = null;
+
+async function getCurrentVaultOwner(): Promise<string> {
+  if (cachedOwner && Date.now() - cachedOwner.fetchedAt < OWNER_CACHE_TTL_MS) {
+    return cachedOwner.owner;
+  }
+  const cfg = getServerConfig();
+  const state = await readVaultOnChainState({
+    rpcUrl: cfg.rpcUrl,
+    networkPassphrase: cfg.networkPassphrase,
+    vaultContractId: cfg.vaultContractId,
+    tokenContractId: cfg.usdcSacId,
+  });
+  cachedOwner = { owner: state.owner, fetchedAt: Date.now() };
+  return state.owner;
+}
 
 interface SignedTokenPayload {
   kind: "challenge" | "session";
   address: string;
   nonce?: string;
+  domain?: string;
   mode?: "wallet_session" | "api_key";
   exp: number;
 }
@@ -75,7 +95,18 @@ export function isConfiguredApiKeyValid(candidate: string | null): boolean {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-export async function createWalletAuthChallenge(address: string): Promise<{
+export function resolveRequestDomain(req: NextRequest): string {
+  return (
+    req.headers.get("x-forwarded-host") ||
+    req.headers.get("host") ||
+    "localhost:3000"
+  ).split(",")[0].trim();
+}
+
+export async function createWalletAuthChallenge(
+  address: string,
+  appDomain = "orbitcollect.local"
+): Promise<{
   challengeXdr: string;
   challengeToken: string;
   vaultOwner: string;
@@ -84,22 +115,20 @@ export async function createWalletAuthChallenge(address: string): Promise<{
     throw new Error("Invalid Stellar public address (G...)");
   }
   const cfg = getServerConfig();
-  const vaultState = await readVaultOnChainState({
-    rpcUrl: cfg.rpcUrl,
-    networkPassphrase: cfg.networkPassphrase,
-    vaultContractId: cfg.vaultContractId,
-    tokenContractId: cfg.usdcSacId,
-  });
+  const vaultOwner = await getCurrentVaultOwner();
 
-  if (address !== vaultState.owner) {
+  if (address !== vaultOwner) {
     throw new Error(
-      `Address ${address} is not the on-chain vault owner (${vaultState.owner})`
+      `Address ${address} is not the on-chain vault owner (${vaultOwner})`
     );
   }
 
   const nonce = crypto.randomBytes(16).toString("hex");
   const nowSec = Math.floor(Date.now() / 1000);
   const account = new Account(address, "0");
+
+  // Domain value must fit Stellar ManageData 64-byte limit
+  const safeDomain = appDomain.slice(0, 64);
 
   const tx = new TransactionBuilder(account, {
     fee: "100",
@@ -112,29 +141,41 @@ export async function createWalletAuthChallenge(address: string): Promise<{
         value: nonce,
       })
     )
+    .addOperation(
+      Operation.manageData({
+        name: "orbitcollect_domain",
+        value: safeDomain,
+      })
+    )
     .build();
 
   const challengeToken = signPayload({
     kind: "challenge",
     address,
     nonce,
+    domain: safeDomain,
     exp: Date.now() + CHALLENGE_TTL_MS,
   });
 
   return {
     challengeXdr: tx.toXDR(),
     challengeToken,
-    vaultOwner: vaultState.owner,
+    vaultOwner,
   };
 }
 
 export async function verifyWalletAuthChallenge(params: {
   signedTxXdr: string;
   challengeToken: string;
+  expectedDomain?: string;
 }): Promise<{ sessionToken: string; address: string }> {
   const payload = verifySignedPayload(params.challengeToken, "challenge");
-  if (!payload || !payload.nonce) {
+  if (!payload || !payload.nonce || !payload.domain) {
     throw new Error("Auth challenge expired or invalid");
+  }
+
+  if (params.expectedDomain && payload.domain !== params.expectedDomain.slice(0, 64)) {
+    throw new Error("Auth challenge domain mismatch");
   }
 
   const cfg = getServerConfig();
@@ -146,16 +187,36 @@ export async function verifyWalletAuthChallenge(params: {
   if (parsedTx.source !== payload.address) {
     throw new Error("Transaction source does not match challenge address");
   }
+  if (parsedTx.sequence !== "0") {
+    throw new Error("Auth challenge transaction must use sequence 0");
+  }
 
-  const manageOp = parsedTx.operations[0];
+  const nowSec = Math.floor(Date.now() / 1000);
   if (
-    !manageOp ||
-    manageOp.type !== "manageData" ||
-    manageOp.name !== "orbitcollect_auth" ||
-    !manageOp.value ||
-    Buffer.from(manageOp.value).toString("utf8") !== payload.nonce
+    !parsedTx.timeBounds ||
+    nowSec < Number(parsedTx.timeBounds.minTime) ||
+    nowSec > Number(parsedTx.timeBounds.maxTime)
   ) {
-    throw new Error("Challenge nonce mismatch");
+    throw new Error("Auth challenge transaction timebounds expired");
+  }
+
+  if (parsedTx.operations.length !== 2) {
+    throw new Error("Unexpected operations in auth challenge");
+  }
+
+  const authOp = parsedTx.operations[0];
+  const domainOp = parsedTx.operations[1];
+  if (
+    authOp?.type !== "manageData" ||
+    authOp.name !== "orbitcollect_auth" ||
+    !authOp.value ||
+    Buffer.from(authOp.value).toString("utf8") !== payload.nonce ||
+    domainOp?.type !== "manageData" ||
+    domainOp.name !== "orbitcollect_domain" ||
+    !domainOp.value ||
+    Buffer.from(domainOp.value).toString("utf8") !== payload.domain
+  ) {
+    throw new Error("Challenge nonce or domain mismatch");
   }
 
   const kp = Keypair.fromPublicKey(payload.address);
@@ -172,14 +233,18 @@ export async function verifyWalletAuthChallenge(params: {
     throw new Error("Invalid Ed25519 signature on auth challenge");
   }
 
-  const vaultState = await readVaultOnChainState({
-    rpcUrl: cfg.rpcUrl,
-    networkPassphrase: cfg.networkPassphrase,
-    vaultContractId: cfg.vaultContractId,
-    tokenContractId: cfg.usdcSacId,
-  });
-  if (payload.address !== vaultState.owner) {
+  const vaultOwner = await getCurrentVaultOwner();
+  if (payload.address !== vaultOwner) {
     throw new Error("Signer is no longer the on-chain vault owner");
+  }
+
+  const store = await getInitializedStore();
+  const consumed = await store.consumeAuthNonce(
+    payload.nonce,
+    new Date(payload.exp).toISOString()
+  );
+  if (!consumed) {
+    throw new Error("Auth challenge already used (replay rejected)");
   }
 
   const sessionToken = signPayload({
@@ -241,6 +306,17 @@ export async function getAuthSession(req?: NextRequest): Promise<{
   };
 }
 
+function isSameOriginCsrfValid(req: NextRequest): boolean {
+  const origin = req.headers.get("origin");
+  if (!origin) return true;
+  const host = resolveRequestDomain(req);
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}
+
 export async function requireMerchantAuth(req: NextRequest): Promise<
   | { ok: true; merchantAddress: string; authMode: "wallet_session" | "api_key" }
   | { ok: false; status: number; error: string }
@@ -254,6 +330,29 @@ export async function requireMerchantAuth(req: NextRequest): Promise<
         "Merchant authentication required. Connect & sign with the vault owner wallet or authenticate with MERCHANT_API_KEY.",
     };
   }
+
+  if (session.authMode === "wallet_session") {
+    if (!isSameOriginCsrfValid(req)) {
+      return { ok: false, status: 403, error: "Cross-origin request rejected" };
+    }
+    try {
+      const currentOwner = await getCurrentVaultOwner();
+      if (session.merchantAddress !== currentOwner) {
+        return {
+          ok: false,
+          status: 403,
+          error: "Wallet session is no longer the on-chain vault owner",
+        };
+      }
+    } catch {
+      return {
+        ok: false,
+        status: 503,
+        error: "Unable to verify current on-chain vault owner via Stellar RPC",
+      };
+    }
+  }
+
   return {
     ok: true,
     merchantAddress: session.merchantAddress,
