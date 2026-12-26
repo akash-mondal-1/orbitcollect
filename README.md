@@ -58,12 +58,12 @@ Merchants, marketplaces, and NGOs accepting USDC on smart-contract accounts need
 flowchart LR
     M["Merchant Dashboard<br/>(Next.js + Wallets Kit)"] -->|1. Create invoice| API["Next.js API & DB<br/>(PostgreSQL / SQLite)"]
     API -->|2. Unique W... address| M
-    C["Customer Wallet / CLI"] -->|3. SAC transfer(W...)| SAC["Official USDC SAC"]
+    C["Customer Wallet / CLI"] -->|3. SAC transfer to W address| SAC["Official USDC SAC"]
     SAC -->|Settlement & custody| V["OrbitCollectVault (C...)<br/>(soroban-sdk 30.0.0)"]
     SAC -->|4. Event: to_muxed_id| RPC["Stellar Testnet RPC<br/>(getEvents / getTx)"]
     RPC -->|5. Lease-fenced sync| IDX["Indexer<br/>(API / Auto-poll / Worker)"]
     IDX -->|6. Idempotent update| API
-    M -->|7. Owner-signed withdraw()| V
+    M -->|7. Owner-signed withdrawal| V
 ```
 
 ---
