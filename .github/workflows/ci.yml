@@ -80,5 +80,14 @@ jobs:
       - name: Run Soroban contract unit tests
         run: npm run test:contract
 
-      - name: Build WASM release artifact
-        run: cargo build --manifest-path contracts/vault/Cargo.toml --target wasm32v1-none --release
+      - name: Install stellar-cli 30.0.1
+        run: |
+          curl -sSL https://github.com/stellar/stellar-cli/releases/download/v30.0.1/stellar-cli-30.0.1-x86_64-unknown-linux-gnu.tar.gz \
+            | tar -xz -C /usr/local/bin stellar
+          stellar --version
+
+      - name: Build WASM release artifact with stellar contract build
+        working-directory: contracts/vault
+        run: |
+          stellar contract build
+          sha256sum target/wasm32v1-none/release/orbitcollect_vault.wasm
