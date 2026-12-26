@@ -103,7 +103,7 @@ async function main() {
     stdio: "inherit",
   });
 
-  const sync1 = await api(baseUrl, "/api/indexer/sync", { method: "POST" });
+  const sync1 = await api(baseUrl, "/api/indexer/sync", { method: "POST", headers });
   console.log("\nSync 1 report:", sync1.report);
 
   const check1 = await api(baseUrl, `/api/invoices/${inv1.id}`);
@@ -123,11 +123,11 @@ async function main() {
     stdio: "inherit",
   });
 
-  const sync2 = await api(baseUrl, "/api/indexer/sync", { method: "POST" });
+  const sync2 = await api(baseUrl, "/api/indexer/sync", { method: "POST", headers });
   console.log("\nSync 2 report:", sync2.report);
 
   // Re-run sync to verify idempotency (duplicateCount >= 0, processedCount === 0)
-  const syncIdempotent = await api(baseUrl, "/api/indexer/sync", { method: "POST" });
+  const syncIdempotent = await api(baseUrl, "/api/indexer/sync", { method: "POST", headers });
   console.log("Idempotency re-sync report:", syncIdempotent.report);
   if (syncIdempotent.report.processedCount !== 0) {
     throw new Error("Expected 0 newly processed events on idempotent re-sync!");

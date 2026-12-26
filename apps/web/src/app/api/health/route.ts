@@ -3,6 +3,8 @@ import { rpc as SorobanRpc } from "@stellar/stellar-sdk";
 import { getInitializedStore } from "@/lib/db";
 import { getServerConfig } from "@/lib/server-config";
 
+export const dynamic = "force-dynamic";
+
 export async function GET() {
   try {
     const cfg = getServerConfig();

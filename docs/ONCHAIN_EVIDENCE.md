@@ -42,7 +42,7 @@ stellar contract build
 | E2E Invoice 2 Installment 1 (`PARTIAL`) | `220113144894` (`WBZAE6K6MTVPDQZFTRGAMIEVB2XZ4ZLSLNHRD6LUUAGLYKU7O6OYQAAAAAZT7RAMHYYNM`) | `0.75 USDC` | `6265732` | [`7b1fec4d0ec3508a70cbfb25db9d98ca949dbcf4fa09570845a4e251210ed161`](https://stellar.expert/explorer/testnet/tx/7b1fec4d0ec3508a70cbfb25db9d98ca949dbcf4fa09570845a4e251210ed161) |
 | E2E Invoice 2 Installment 2 (`PAID`) | `220113144894` (`WBZAE6K6MTVPDQZFTRGAMIEVB2XZ4ZLSLNHRD6LUUAGLYKU7O6OYQAAAAAZT7RAMHYYNM`) | `1.25 USDC` | `6265738` | [`a2f8df2233cee94efc3cd1aeddbe5ec2bc0177d93dfa2c7b06c4feca7a16ff41`](https://stellar.expert/explorer/testnet/tx/a2f8df2233cee94efc3cd1aeddbe5ec2bc0177d93dfa2c7b06c4feca7a16ff41) |
 
-*(Note on RPC Retention: Public Soroban RPC nodes retain raw ledger events for ~7 days / ~120,960 ledgers. Horizon retains transaction records longer, and judges can generate fresh Testnet transactions at the current ledger at any time using `npm run demo:e2e` or `npm run pay:testnet`.)*
+*(Audit check on **2026-12-26** at Testnet ledger `6456339`, RPC retention window `6335380..6456339`: all 8 original 2026-12-15 transactions remain confirmed `successful: true` on Horizon Testnet, while Soroban RPC has pruned them past its ~7-day / 120,960-ledger event window. Live vault state at ledger `6456339`: owner `GBZHERUI7KMISXENDTFLUZDUOF5F3YSUAGM2KGC3TJ2E7BLSGMY2PL5W`, balance `131500000` stroops / `13.15 USDC`. Judges can generate fresh RPC-visible Testnet transactions at any time via `npm run demo:e2e` or `npm run pay:testnet`.)*
 
 ---
 

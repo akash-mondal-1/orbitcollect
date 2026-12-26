@@ -46,6 +46,12 @@ export async function getStore(): Promise<OrbitStore> {
 
   initPromise = (async () => {
     const dbUrl = process.env.DATABASE_URL?.trim();
+    if (!dbUrl && process.env.VERCEL === "1") {
+      throw new Error(
+        "DATABASE_URL is required in Vercel deployments. Ephemeral SQLite is disabled on serverless read-only filesystems."
+      );
+    }
+
     const store: OrbitStore = dbUrl
       ? new PostgresStore(dbUrl)
       : new SqliteStore(resolveSqlitePath());
@@ -53,7 +59,10 @@ export async function getStore(): Promise<OrbitStore> {
     await store.init();
     singletonStore = store;
     return store;
-  })();
+  })().catch((err) => {
+    initPromise = null;
+    throw err;
+  });
 
   return initPromise;
 }

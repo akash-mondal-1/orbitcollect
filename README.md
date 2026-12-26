@@ -4,6 +4,12 @@
 
 Built for **Stellar Hacks: Full Orbit 2026** on **Stellar Protocol 30 (Bell)** (`CAP-84` Muxed Contract Addresses).
 
+- **Live Deployment:** https://orbitcollect.vercel.app/ *(see [Feature Status](#4-feature-status) for current DB configuration note)*
+- **Public Repository:** https://github.com/akash-mondal-1/orbitcollect
+- **On-Chain Evidence:** [`docs/ONCHAIN_EVIDENCE.md`](docs/ONCHAIN_EVIDENCE.md)
+- **Security Policy:** [`SECURITY.md`](SECURITY.md)
+- **DoraHacks Submission Kit:** [`docs/SUBMISSION_PACKAGE.md`](docs/SUBMISSION_PACKAGE.md)
+
 ---
 
 ## 1. Problem Statement
@@ -32,8 +38,8 @@ Merchants, marketplaces, payment platforms, and NGOs accepting USDC on smart con
 |---|---|---|---|
 | **Classic Stellar Muxed (`M...`)** | Classic `G...` account (no Soroban programmable vault) | 64-bit muxed ID on classic payments | Extends multiplexing to a **Soroban smart-account vault (`C...`)** using Protocol 30 `W...` addresses + complete invoice ledger & reconciliation workflow |
 | **Per-Invoice Smart Contracts** | One contract deployed per invoice/customer | Separate contract addresses | Eliminates per-invoice contract deployment overhead and keeps all settled USDC pooled in one treasury vault |
-| **Request Finance** | Multi-chain EVM SaaS invoicing platform | Request Network payment references | Native Stellar Protocol 30 self-custodial architecture with sub-5s Testnet finality & zero SaaS lock-in |
-| **Coinbase Commerce / Business** | Custodial gateway accounts | Gateway-managed deposit addresses | Self-custodial Soroban vault (`owner.require_auth()`) with no custodian or platform percentage fee |
+| **Request Finance** | Multi-chain invoicing platform (primarily EVM ecosystems) | Payment reference tracking per invoice | Open-source, Stellar-native Protocol 30 smart-account multiplexing (`W...`) with Soroban vault custody |
+| **Coinbase Commerce / Business** | Custodial payment gateway | Gateway-managed deposit addresses | Self-custodial Soroban vault (`owner.require_auth()`) with no built-in platform fee; standard Stellar network fees apply |
 
 *(Note: ORBITCOLLECT does not claim to have invented muxed addresses; Protocol 30 / CAP-84 provides the underlying `W...` capability, while ORBITCOLLECT turns it into a verifiable merchant invoicing and reconciliation workflow.)*
 
@@ -82,7 +88,8 @@ Merchants, marketplaces, payment platforms, and NGOs accepting USDC on smart con
 | Automatic reconciliation (`PENDING`, `PARTIAL`, `PAID`, `OVERPAID`) | Completed & Tested | Exact integer stroop math; audit trail per event |
 | Owner-authorized withdrawals + on-chain tx verification | Completed & Tested | Contract enforces `owner.require_auth()`; API verifies `withdraw()` envelope invocation + SAC outflow event via RPC |
 | Shareable `/pay/[id]` checkout & QR code page | Completed | Displays QR code, copyable `W...` address, 10s Testnet auto-check, wallet pay button, and CLI command |
-| Public cloud deployment (Vercel + Supabase) | Ready / Pending Credentials | `PostgresStore` + RLS-hardened [`supabase/migrations/001_init.sql`](supabase/migrations/001_init.sql) ready; requires live Supabase `DATABASE_URL` & Vercel project authorization |
+| Public cloud deployment (Vercel + Supabase) | Partially Verified (Action Required) | Frontend deployed at `https://orbitcollect.vercel.app/` (`GET /` 200, `/api/auth/session` 200, auth guards 401), but DB-backed API routes currently return `500` because `DATABASE_URL` is not yet configured in Vercel Production env vars. |
+| Interactive browser wallet signing (Freighter/xBull) | Implemented / Requires Interactive Browser Test | Verified with script-based Ed25519 Testnet signing; interactive browser wallet popup approval requires a user browser with Freighter on Testnet. |
 
 ---
 
