@@ -10,6 +10,9 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/akash-mondal-1/orbitcollect/actions/workflows/ci.yml">
+    <img src="https://github.com/akash-mondal-1/orbitcollect/actions/workflows/ci.yml/badge.svg" alt="CI Status" />
+  </a>
   <a href="https://orbitcollect.vercel.app/">Live App</a> ·
   <a href="https://orbitcollect.vercel.app/proof-lab">Protocol 30 Proof Lab</a> ·
   <a href="docs/QUICKSTART.md">Quickstart</a> ·
@@ -72,7 +75,7 @@ flowchart LR
 | `OrbitCollectVault` Soroban contract (`soroban-sdk 30.0.0`) | **Verified** | Deployed at [`CBZAE6...OYRPAK`](https://lab.stellar.org/r/testnet/contract/CBZAE6K6MTVPDQZFTRGAMIEVB2XZ4ZLSLNHRD6LUUAGLYKU7O6OYRPAK); reproducible WASM hash `a549c309...bbdb7b`; 5/5 unit tests pass |
 | Protocol 30 `W...` encode/decode & stroop math (`@orbitcollect/stellar-core`) | **Verified** | 7/7 unit tests pass (including `XdrString` withdrawal envelope verification) |
 | Protocol 30 Proof Lab (`/proof-lab`) | **Verified** | DB-independent read-only live RPC state, interactive `W...` encoder/decoder, live Horizon tx checker |
-| Idempotent DB & lease-fenced indexer (`@orbitcollect/db`) | **Verified (SQLite + CI PG16)** | Single-use auth nonces, `sync_lock_owner` fencing tokens, retention gap warnings, Supabase RLS enabled |
+| Idempotent DB & lease-fenced indexer (`@orbitcollect/db`) | **Verified (SQLite + Live PG16 CI)** | Single-use auth nonces, `sync_lock_owner` fencing tokens, retention gap warnings, Supabase RLS; passed live PostgreSQL 16 in [CI run `51985803759`](https://github.com/akash-mondal-1/orbitcollect/actions/runs/51985803759) |
 | Live Vercel Deployment (`https://orbitcollect.vercel.app/`) | **Action Required** | `/` and `/proof-lab` work DB-free; DB-backed API routes require `DATABASE_URL` (Supabase pooler URI) in Vercel Production env vars |
 | Interactive browser wallet signing (Freighter/xBull) | **Requires User Test** | Script-based Ed25519 Testnet signing verified; extension popup signing requires an interactive browser wallet |
 
