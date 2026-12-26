@@ -1,107 +1,86 @@
 # ORBITCOLLECT — DoraHacks Submission Package
 
-> **Important Pre-Submit Note (2026-12-26):** Do not paste any unverified production claims into DoraHacks. Before submitting, add `DATABASE_URL` (Supabase pooler URI) in Vercel, redeploy `https://orbitcollect.vercel.app/`, run `ORBITCOLLECT_BASE_URL=https://orbitcollect.vercel.app npm run demo:e2e`, and replace/append the fresh production Testnet transaction hashes below.
+All links, metrics, and transaction hashes below were verified live against **Vercel Production + Supabase PostgreSQL + Stellar Testnet (Protocol 30)** on **2026-12-26**.
 
 ---
 
-## Project Title
-**ORBITCOLLECT**
+## Form Fields (Copy-Paste Ready)
 
-## Tagline
-One Smart Account. Thousands of Payment Addresses. Zero Manual Reconciliation.
-
-## Short Description
-ORBITCOLLECT lets merchants collect and automatically reconcile USDC payments across thousands of invoices using a single Soroban smart-account vault and Stellar Protocol 30 (`W...`) muxed contract addresses.
-
-## Links
-- **GitHub Repository:** https://github.com/akash-mondal-1/orbitcollect
-- **Live Application:** https://orbitcollect.vercel.app/
-- **Deployed Testnet Vault Contract:** https://lab.stellar.org/r/testnet/contract/CBZAE6K6MTVPDQZFTRGAMIEVB2XZ4ZLSLNHRD6LUUAGLYKU7O6OYRPAK
+- **Build Name:** `ORBITCOLLECT`
+- **Brief Description:** One smart account, thousands of payment addresses, zero manual reconciliation. Self-custodial USDC invoicing and automated reconciliation on Stellar Protocol 30 (`CAP-84` muxed contract addresses).
+- **Tags:** `Stellar`, `Soroban`, `Protocol 30`, `Payments`, `USDC`, `Invoicing`, `Developer Tools`, `Next.js`
+- **Logo File:** `apps/web/public/logo.svg`
+- **Banner File:** `docs/assets/banner.svg`
+- **Website URL:** `https://orbitcollect.vercel.app/`
+- **Protocol 30 Proof Lab URL:** `https://orbitcollect.vercel.app/proof-lab`
+- **Public Checkout Example (`PAID`):** `https://orbitcollect.vercel.app/pay/ed75a785-0db8-4937-9c94-5eb7cfbecf8a`
+- **Public Installment Checkout Example (`PARTIAL → PAID`):** `https://orbitcollect.vercel.app/pay/f801eac3-f96b-4839-a4f6-a5bdc9e1abda`
+- **Public Overpayment Example (`OVERPAID`):** `https://orbitcollect.vercel.app/pay/f7af7926-2ba2-4769-abf0-3fa554bdb303`
+- **GitHub URL:** `https://github.com/akash-mondal-1/orbitcollect`
+- **CI Verification URL:** `https://github.com/akash-mondal-1/orbitcollect/actions/workflows/ci.yml`
+- **Deployed Testnet Vault:** `https://lab.stellar.org/r/testnet/contract/CBZAE6K6MTVPDQZFTRGAMIEVB2XZ4ZLSLNHRD6LUUAGLYKU7O6OYRPAK`
 
 ---
 
 ## Detailed Project Description
 
 ### Problem Statement
-When merchants, marketplaces, payment platforms, or NGOs accept USDC on smart contract accounts, attributing incoming payments to specific invoices is difficult:
-- Deploying a separate smart contract per invoice creates deployment overhead, operational complexity, and fragmented balances.
-- Sharing a single contract address with free-text memos breaks when payers omit memos or interact through contract/SAC transfer flows that do not carry classic memos.
+Merchants, marketplaces, payment platforms, and NGOs accepting USDC on smart-contract accounts struggle to attribute incoming payments to individual invoices. Deploying one contract per invoice fragments balances and adds deployment overhead, while relying on free-text memos breaks when payers omit memos or transfer tokens via Soroban Stellar Asset Contract (SAC) calls.
 
 ### Solution
 ORBITCOLLECT pairs a single deployed Soroban smart contract (`OrbitCollectVault`, `soroban-sdk 30.0.0`) with **Stellar Protocol 30 (Bell) / CAP-84 muxed contract addresses (`W...`)**:
-1. The merchant creates an invoice. ORBITCOLLECT assigns a collision-resistant `uint64` muxed ID and encodes a valid `W...` deposit address pointing to the single vault contract.
-2. Customers send official Testnet USDC directly to that `W...` address via Stellar Asset Contract (SAC) `transfer`.
-3. Stellar settles the funds into the single base `C...` vault contract and emits a SAC `transfer` event containing `to_muxed_id`.
-4. ORBITCOLLECT's idempotent indexer extracts `to_muxed_id`, verifies token/destination/amount, and reconciles the matching invoice (`PENDING` → `PARTIAL` → `PAID` / `OVERPAID`).
+1. Each invoice gets a unique `uint64` muxed ID encoded into a valid `W...` address pointing to the single base `C...` vault.
+2. Customers send official Stellar Testnet USDC directly to `W...` via SAC `transfer`.
+3. Stellar settles the funds into the pooled vault balance and emits a SAC `transfer` event containing `to_muxed_id`.
+4. ORBITCOLLECT's idempotent indexer extracts `to_muxed_id`, verifies token/vault/amount, and reconciles the invoice (`PENDING → PARTIAL → PAID / OVERPAID`) in PostgreSQL inside atomic transactions.
 5. Only the on-chain vault owner can withdraw settled USDC (`owner.require_auth()`).
 
 ### Innovation
-ORBITCOLLECT does **not** claim to invent muxed contract addresses—Protocol 30 / CAP-84 provides the underlying primitive. Our contribution is the **complete, verifiable, self-custodial merchant workflow** built on top of it:
-- Shared smart-account custody + unique per-invoice `W...` address allocation (`@orbitcollect/stellar-core`)
-- Explicit handling of Protocol 30's event model (no misleading contract-callback claim)
-- Deterministic integer-stroop partial/exact/overpayment reconciliation with DB-level `UNIQUE` idempotency and distributed lease locking (`@orbitcollect/db`)
-- Domain-bound, replay-protected Ed25519 wallet challenge authentication against the on-chain vault owner
-- Strict withdrawal verification requiring both a direct `withdraw()` envelope invocation on the vault contract and a matching SAC outflow event
+ORBITCOLLECT does not claim to have invented muxed addresses—Protocol 30 / CAP-84 provides the primitive. Our contribution is turning it into a complete, verifiable, self-custodial merchant payment workflow:
+- Shared smart-account custody + unique `W...` address allocation (`@orbitcollect/stellar-core`)
+- Interactive **Protocol 30 Proof Lab** (`/proof-lab`) allowing judges to encode/decode `W...` addresses and re-verify live Soroban RPC + Horizon transactions in one click
+- Deterministic integer-stroop partial/exact/overpayment reconciliation with DB `UNIQUE` idempotency and lease-fenced checkpoints (`sync_lock_owner`)
+- Domain-bound, replay-protected Ed25519 wallet challenge authentication against on-chain `vault.owner()`
+- Strict withdrawal verification confirming both a direct `withdraw()` envelope invocation on the vault and a matching SAC outflow event
 
 ### Market Fit
-Target users for the single-merchant MVP architecture:
-- Online marketplaces attributing per-order USDC checkouts into one treasury vault
-- Small and medium businesses invoicing clients in USDC without manual spreadsheet matching
-- NGOs and donation platforms tracking campaign-specific contributions in one vault
+Primary target: merchants and payment platforms on Stellar needing reliable per-invoice attribution into a single smart-account treasury vault. Secondary: marketplaces, NGOs/donation platforms, and subscription businesses. Compared to classic `M...` muxed accounts (classic `G...` only), ORBITCOLLECT enables programmable Soroban vault custody; compared to custodial gateways, merchants retain self-custody. *(Business model hypotheses are documented honestly in `docs/MARKET_FIT.md`.)*
 
-Unlike classic Stellar muxed accounts (`M...`), which only pool classic `G...` accounts, ORBITCOLLECT extends multiplexed attribution to Soroban smart-account vaults (`C...`). Unlike custodial gateways, merchants keep direct self-custody via `owner.require_auth()`.
+### Technical Architecture & Verification
+- **Smart Contract:** Rust, `soroban-sdk 30.0.0`, `stellar-cli 30.0.1` (`wasm32v1-none`, 3,715 bytes, reproducible hash `a549c3092ea6f86730b858b0e16f2d70687d340bdc1e911d8c9512f99fbbdb7b`)
+- **Production Stack:** Next.js 16.5.1 + React 19.3.1 on Vercel + **Supabase PostgreSQL** (`storageDriver: "postgres"`, RLS enabled on all 6 tables)
+- **Synchronization Model (Honest):** Protocol 30 SAC transfers do not trigger a recipient contract callback. Production sync runs via 10s checkout polling on `/pay/[id]`, manual **Sync Testnet Events**, optional `CRON_SECRET`-protected `GET /api/cron/sync`, or self-hosted `apps/indexer`.
+- **Verified Live Production E2E (2026-12-26):**
+  - Exact `1.00 USDC` (`INV-PROD-725943-A`, `PAID`): `ea211b51a562e5783cb603750321d0ad53501b6ddc371bbcc2a45752d3f56557` (ledger `6457219`)
+  - Installment 1 `0.75 USDC` (`INV-PROD-725943-B`, `PARTIAL`): `5c7697ad9ff2af314fb391d95b9a8f6b1459aa9d620d7ab38a573e614ce49508` (ledger `6457222`)
+  - Overpayment `1.10 USDC` (`INV-PROD-725943-C`, `OVERPAID`): `b8ffbd06a1f0d94e27685dd3ad571c6b38eef62394bcfcdc564ce6d3e4b0ec91` (ledger `6457226`)
+  - Installment 2 `1.25 USDC` (`INV-PROD-725943-B`, `PAID`): `5286d2f78abc146771af9db0b73b23c46ba2a938813271c40a55f66e8203bc27` (ledger `6457233`)
+  - Replay idempotency from ledger `6457219`: `eventsFetched: 4, processedCount: 0, duplicateCount: 4`
+  - Owner withdrawal `0.50 USDC` (`CONFIRMED`): `1d7800a60aa743f924a302c5f9d107d147b5a010065e9938a874384e7fa8716a` (ledger `6457237`)
+  - Security checks: bogus withdrawal hash → `400`, unrelated deposit hash → `400`, unauth `POST /api/invoices` → `401`, unauth `POST /api/withdrawals` → `401`, unauth custom `startLedger` → `401`
 
-### Technical Architecture
-- **Smart Contract:** Rust, `soroban-sdk 30.0.0`, `stellar-cli 30.0.1` (`wasm32v1-none`, 3,715 bytes optimized)
-- **Protocol Library (`@orbitcollect/stellar-core`):** `@stellar/stellar-sdk 17.5.0`, `W...` encode/decode/validation, SAC `transfer` event parser, envelope withdrawal verifier, stroop reconciliation engine
-- **Database & Indexer (`@orbitcollect/db`, `@orbitcollect/indexer`):** PostgreSQL/Supabase with RLS enabled on all tables + local `node:sqlite` fallback (disabled on Vercel serverless so missing `DATABASE_URL` fails fast); idempotent RPC `getEvents` sync with DB lease lock
-- **Web App (`@orbitcollect/web`):** Next.js 16.5.1, React 19.3.1, Tailwind CSS 4.3.5, `@creit.tech/stellar-wallets-kit 2.8.0`, QR checkout at `/pay/[id]`
-
-### Honest Synchronization Model
-Protocol 30 SAC transfers to `W...` addresses do not invoke a callback inside `OrbitCollectVault`. In serverless deployments, indexing runs via:
-- Bounded 10-second polling while `/pay/[id]` is open on a `PENDING` or `PARTIAL` invoice
-- Manual **Sync Testnet Events** button (`POST /api/indexer/sync`)
-- Optional `CRON_SECRET`-protected `GET /api/cron/sync` endpoint
-- Optional self-hosted continuous worker (`apps/indexer`)
-
----
-
-## Verified On-Chain Evidence (Stellar Testnet — Protocol 30)
-- **Network:** `Test SDF Network ; September 2015`
-- **USDC Asset / Issuer:** `USDC` / `GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5`
-- **USDC SAC Contract:** `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA`
-- **Vault Contract (`OrbitCollectVault`):** `CBZAE6K6MTVPDQZFTRGAMIEVB2XZ4ZLSLNHRD6LUUAGLYKU7O6OYRPAK`
-- **Vault Owner:** `GBZHERUI7KMISXENDTFLUZDUOF5F3YSUAGM2KGC3TJ2E7BLSGMY2PL5W`
-- **Reproducible WASM SHA-256:** `a549c3092ea6f86730b858b0e16f2d70687d340bdc1e911d8c9512f99fbbdb7b`
-- **Verified Balance (2026-12-26, ledger `6456339`):** `13.15 USDC` (`131500000` stroops)
-- **Horizon-Verified Transactions (2026-12-15, re-checked `successful: true` on 2026-12-26):**
-  - WASM Upload (`6265258`): `f5b3f45341b3fdaf4964c896aa92c5f75a499d9c3bc69e9214eefd92bae9e5c2`
-  - Contract Deploy (`6265263`): `4e2b9ef53e4cdc6edcd3f74d348c556fec84f74c9f6e97f0d7ad726f78d26195`
-  - Spike Payment 1 (`1.25 USDC`, `muxedId=100001`, `6265282`): `e5cd4b2ae7abb631326c6c58a38b72d87c5457b735f858776e3a140918cee886`
-  - Spike Payment 2 (`2.50 USDC`, `muxedId=100002`, `6265284`): `5121706a203cbb6f2c50aa7280a4d4024dfe9238c84cbfe73e8ef24b5f24c642`
-  - Owner Withdrawal (`1.00 USDC`, `6265304`): `73e7631d342d47a065452164dab74ca6ae91299b404ebb264617be1d57c26bb9`
-  - E2E Invoice 1 (`1.10 USDC`, `PAID`, `6265723`): `e4d432e24fca9903ebd59cdfdfe9c0de264bc8fb08194b2470749daa26002e0a`
-  - E2E Invoice 2 Installment 1 (`0.75 USDC`, `PARTIAL`, `6265732`): `7b1fec4d0ec3508a70cbfb25db9d98ca949dbcf4fa09570845a4e251210ed161`
-  - E2E Invoice 2 Installment 2 (`1.25 USDC`, `PAID`, `6265738`): `a2f8df2233cee94efc3cd1aeddbe5ec2bc0177d93dfa2c7b06c4feca7a16ff41`
+### Known Limitations
+- Single-merchant MVP (`OrbitCollectVault` per instance)
+- Interactive browser wallet extension popup signing (Freighter/xBull) should be verified in a user's browser; script-based Ed25519 signing verified all real Testnet payments & withdrawal
+- Public Soroban RPC retains raw events for ~7 days (`120,960` ledgers)
+- No external third-party smart-contract audit; Testnet MVP only
 
 ---
 
 ## 2–3 Minute Demo Video Script
 
-1. **0:00–0:25 — Problem & Thesis:** Show the ORBITCOLLECT dashboard and the 4-step Protocol 30 architecture strip. Explain why merchants need per-invoice attribution without deploying thousands of contracts or relying on fragile free-text memos.
-2. **0:25–0:55 — One Vault, Unique `W...` Addresses:** Point to the single deployed `OrbitCollectVault` (`CBZAE6...OYRPAK`) and live on-chain balance. Create two invoices, showing two different `uint64` muxed IDs and `W...` addresses decoded to the same base contract.
-3. **0:55–1:40 — Real Testnet Payment & Partial → Paid Reconciliation:** Open `/pay/[id]` for Invoice B, show the QR code and `W...` address, send an installment (`0.75 USDC`), click/watch **Verify On-Chain Status** flip to `PARTIAL`, then send the remaining `1.25 USDC` and show it reconcile to `PAID` with clickable Stellar Expert explorer links.
-4. **1:40–2:05 — Idempotency & Architecture Honesty:** Trigger **Sync Testnet Events** again to show `processedCount: 0` (zero duplicate credits). State clearly that Protocol 30 transfers settle on-chain into SAC/vault custody and reconciliation runs off-chain via `getEvents` (`to_muxed_id`).
-5. **2:05–2:35 — Owner-Authorized Withdrawal:** Switch to **Vault & Withdrawals**, explain `owner.require_auth()` on Soroban and envelope verification on the API, show the confirmed withdrawal transaction on Stellar Expert, and close with the GitHub repository link for independent reproduction.
+- **0:00–0:15:** Show the attribution problem on shared smart-account vaults.
+- **0:15–0:35:** Introduce ORBITCOLLECT on `https://orbitcollect.vercel.app/` (`storageDriver: postgres`, single vault `CBZAE6...OYRPAK`).
+- **0:35–1:00:** Open **Protocol 30 Proof Lab** (`/proof-lab`) and decode two live `W...` addresses (`354904150088`, `687912645414`) proving they map to the exact same base `C...` contract.
+- **1:00–1:30:** Show live `INV-PROD-725943-A` (`PAID`), `INV-PROD-725943-B` (`0.75 PARTIAL → 1.25 PAID`), and `INV-PROD-725943-C` (`1.10 OVERPAID`) on `/pay/[id]` with QR codes and Stellar Expert explorer links.
+- **1:30–1:55:** Click **Verify Live** in Proof Lab showing `Horizon: OK · RPC: SUCCESS` on the fresh 2026-12-26 transactions.
+- **1:55–2:15:** Switch to **Vault & Withdrawals** showing verified `0.50 USDC` owner withdrawal (`1d7800a6...716a`) and explain `owner.require_auth()` + `hasVaultWithdrawInvocation`.
+- **2:15–2:40:** Show GitHub repo (`https://github.com/akash-mondal-1/orbitcollect`), passing GitHub Actions CI (PostgreSQL 16 + Soroban WASM build), and close with target users.
 
 ---
 
-## Final Submission Checklist
-- [x] Public GitHub repository pushed and clean (`https://github.com/akash-mondal-1/orbitcollect`)
-- [x] Reproducible Soroban contract build (`a549c309...bbdb7b`) and 5/5 unit tests
-- [x] Clean-clone `npm ci && npm run test:contract && npm run test && npm run build` verified
-- [x] Secret scan clean across working tree and git history
-- [ ] **BLOCKED (User action):** Set `DATABASE_URL` (Supabase pooler URI) in Vercel Production env vars & redeploy to fix `EROFS: mkdir '/var/task/data'`
-- [ ] **BLOCKED (User action):** Run `ORBITCOLLECT_BASE_URL=https://orbitcollect.vercel.app npm run demo:e2e` against live PostgreSQL production and add fresh RPC-visible tx hashes
-- [ ] **BLOCKED (User action):** Run interactive Freighter Testnet wallet signing check in browser
-- [ ] Record & attach 2–3 minute demo video on DoraHacks
+## Recommended Submission Screenshots
+1. `docs/assets/dashboard.png` (populated live production dashboard)
+2. `docs/assets/proof-lab.png` (interactive Proof Lab with live Horizon + RPC checks)
+3. `docs/assets/checkout.png` (QR checkout with verified payment events)
+4. `docs/assets/mobile-dashboard.png` (responsive mobile view)

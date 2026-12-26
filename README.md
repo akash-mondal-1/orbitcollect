@@ -76,8 +76,8 @@ flowchart LR
 | Protocol 30 `W...` encode/decode & stroop math (`@orbitcollect/stellar-core`) | **Verified** | 7/7 unit tests pass (including `XdrString` withdrawal envelope verification) |
 | Protocol 30 Proof Lab (`/proof-lab`) | **Verified** | DB-independent read-only live RPC state, interactive `W...` encoder/decoder, live Horizon tx checker |
 | Idempotent DB & lease-fenced indexer (`@orbitcollect/db`) | **Verified (SQLite + Live PG16 CI)** | Single-use auth nonces, `sync_lock_owner` fencing tokens, retention gap warnings, Supabase RLS; passed live PostgreSQL 16 in [CI run `51985803759`](https://github.com/akash-mondal-1/orbitcollect/actions/runs/51985803759) |
-| Live Vercel Deployment (`https://orbitcollect.vercel.app/`) | **Action Required** | `/` and `/proof-lab` work DB-free; DB-backed API routes require `DATABASE_URL` (Supabase pooler URI) in Vercel Production env vars |
-| Interactive browser wallet signing (Freighter/xBull) | **Requires User Test** | Script-based Ed25519 Testnet signing verified; extension popup signing requires an interactive browser wallet |
+| Live Vercel Deployment (`https://orbitcollect.vercel.app/`) | **Verified (Postgres)** | `ok: true`, `storageDriver: "postgres"` (Supabase), `POST /api/indexer/sync` initializes & persists checkpoints cleanly; live Scenarios A–E passed 2026-12-26 |
+| Interactive browser wallet signing (Freighter/xBull) | **Requires User Test** | Script-based Ed25519 Testnet signing verified all real Testnet payments & withdrawal; extension popup signing requires an interactive browser wallet |
 
 ---
 
@@ -106,9 +106,16 @@ Open `http://localhost:3000` (Dashboard) or `http://localhost:3000/proof-lab` (P
 - **USDC SAC Contract:** `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA`
 - **Deployed `OrbitCollectVault`:** `CBZAE6K6MTVPDQZFTRGAMIEVB2XZ4ZLSLNHRD6LUUAGLYKU7O6OYRPAK` ([Stellar Lab](https://lab.stellar.org/r/testnet/contract/CBZAE6K6MTVPDQZFTRGAMIEVB2XZ4ZLSLNHRD6LUUAGLYKU7O6OYRPAK))
 - **Owner:** `GBZHERUI7KMISXENDTFLUZDUOF5F3YSUAGM2KGC3TJ2E7BLSGMY2PL5W`
-- **Live Balance (2026-12-26):** `13.15 USDC` (`131500000` stroops)
+- **Live Balance (after 2026-12-26 prod E2E):** `16.75 USDC` (`167500000` stroops)
 
-All 8 original 2026-12-15 transactions remain verified `successful: true` on Horizon Testnet (see [`docs/ONCHAIN_EVIDENCE.md`](docs/ONCHAIN_EVIDENCE.md) for hashes, ledgers, RPC retention window notes, and independent verification commands).
+### Fresh Production E2E Evidence (2026-12-26 — RPC & Horizon Verified)
+- **Scenario A (`PAID`, `1.00 USDC` exact):** [`INV-PROD-725943-A`](https://orbitcollect.vercel.app/pay/ed75a785-0db8-4937-9c94-5eb7cfbecf8a) · [`ea211b51...6557`](https://stellar.expert/explorer/testnet/tx/ea211b51a562e5783cb603750321d0ad53501b6ddc371bbcc2a45752d3f56557) (`ledger 6457219`)
+- **Scenario B (`PARTIAL → PAID`, `0.75 + 1.25 USDC`):** [`INV-PROD-725943-B`](https://orbitcollect.vercel.app/pay/f801eac3-f96b-4839-a4f6-a5bdc9e1abda) · [`5c7697ad...9508`](https://stellar.expert/explorer/testnet/tx/5c7697ad9ff2af314fb391d95b9a8f6b1459aa9d620d7ab38a573e614ce49508) (`6457222`) + [`5286d2f7...bc27`](https://stellar.expert/explorer/testnet/tx/5286d2f78abc146771af9db0b73b23c46ba2a938813271c40a55f66e8203bc27) (`6457233`)
+- **Scenario C (`OVERPAID`, `1.10 / 1.00 USDC`):** [`INV-PROD-725943-C`](https://orbitcollect.vercel.app/pay/f7af7926-2ba2-4769-abf0-3fa554bdb303) · [`b8ffbd06...ec91`](https://stellar.expert/explorer/testnet/tx/b8ffbd06a1f0d94e27685dd3ad571c6b38eef62394bcfcdc564ce6d3e4b0ec91) (`6457226`)
+- **Scenario D (Replay Idempotency):** Re-scan from `6457219` fetched `4` events, `processedCount: 0`, `duplicateCount: 4`
+- **Scenario E (`CONFIRMED` Withdrawal, `0.50 USDC`):** [`1d7800a6...716a`](https://stellar.expert/explorer/testnet/tx/1d7800a60aa743f924a302c5f9d107d147b5a010065e9938a874384e7fa8716a) (`6457237`)
+
+Full decoded `to_muxed_id` SAC events and historical 2026-12-15 evidence are in [`docs/ONCHAIN_EVIDENCE.md`](docs/ONCHAIN_EVIDENCE.md).
 
 ---
 
@@ -128,10 +135,10 @@ All 8 original 2026-12-15 transactions remain verified `successful: true` on Hor
 ## Known Limitations
 
 1. **Single-merchant MVP:** One `OrbitCollectVault` contract per deployment.
-2. **Production DB configuration:** Vercel requires `DATABASE_URL` (Supabase pooler URI); serverless SQLite fallback is intentionally disabled.
-3. **Serverless indexing model:** Vercel does not run a permanent background daemon; sync uses bounded 10s checkout polling on `/pay/[id]`, manual dashboard trigger, optional `CRON_SECRET` cron (`GET /api/cron/sync`), or self-hosted `apps/indexer`.
-4. **RPC event retention:** Public Soroban RPC retains ~7 days (`120,960` ledgers); `syncVaultEventsOnce` surfaces explicit gap warnings when pruned.
-5. **Security & audit status:** No external third-party smart-contract audit has been performed; Testnet MVP only.
+2. **Serverless indexing model:** Vercel does not run a permanent background daemon; sync uses bounded 10s checkout polling on `/pay/[id]`, manual dashboard trigger, optional `CRON_SECRET` cron (`GET /api/cron/sync`), or self-hosted `apps/indexer`.
+3. **RPC event retention:** Public Soroban RPC retains ~7 days (`120,960` ledgers); `syncVaultEventsOnce` surfaces explicit gap warnings when pruned.
+4. **Security & audit status:** No external third-party smart-contract audit has been performed; Testnet MVP only.
+5. **Interactive wallet popup QA:** Browser extension signing (Freighter/xBull) still requires manual verification in an interactive browser with a funded Testnet wallet.
 
 ---
 
