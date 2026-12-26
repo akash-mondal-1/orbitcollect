@@ -164,7 +164,8 @@ export class SqliteStore implements OrbitStore {
         last_cursor TEXT NULL,
         last_synced_at TEXT NULL,
         last_error TEXT NULL,
-        sync_locked_until TEXT NULL
+        sync_locked_until TEXT NULL,
+        sync_lock_owner TEXT NULL
       );
 
       CREATE TABLE IF NOT EXISTS audit_logs (
@@ -189,10 +190,13 @@ export class SqliteStore implements OrbitStore {
     if (!cols.some((c) => c.name === "sync_locked_until")) {
       this.db.exec("ALTER TABLE indexer_state ADD COLUMN sync_locked_until TEXT NULL;");
     }
+    if (!cols.some((c) => c.name === "sync_lock_owner")) {
+      this.db.exec("ALTER TABLE indexer_state ADD COLUMN sync_lock_owner TEXT NULL;");
+    }
 
     this.db.exec(`
-      INSERT OR IGNORE INTO indexer_state (id, last_ledger, last_cursor, last_synced_at, last_error, sync_locked_until)
-      VALUES ('default', 0, NULL, NULL, NULL, NULL);
+      INSERT OR IGNORE INTO indexer_state (id, last_ledger, last_cursor, last_synced_at, last_error, sync_locked_until, sync_lock_owner)
+      VALUES ('default', 0, NULL, NULL, NULL, NULL, NULL);
     `);
   }
 
@@ -633,12 +637,15 @@ export class SqliteStore implements OrbitStore {
     };
   }
 
-  async updateIndexerState(patch: {
-    lastLedger?: number;
-    lastCursor?: string | null;
-    lastSyncedAt?: string;
-    lastError?: string | null;
-  }): Promise<IndexerStateRecord> {
+  async updateIndexerState(
+    patch: {
+      lastLedger?: number;
+      lastCursor?: string | null;
+      lastSyncedAt?: string;
+      lastError?: string | null;
+    },
+    expectedLockOwner?: string
+  ): Promise<IndexerStateRecord> {
     const current = await this.getIndexerState();
     const nextLedger = patch.lastLedger ?? current.lastLedger;
     const nextCursor =
@@ -648,13 +655,25 @@ export class SqliteStore implements OrbitStore {
     const nextError =
       patch.lastError !== undefined ? patch.lastError : current.lastError;
 
-    this.conn()
-      .prepare(`
-        UPDATE indexer_state
-        SET last_ledger = ?, last_cursor = ?, last_synced_at = ?, last_error = ?
-        WHERE id = 'default'
-      `)
-      .run(nextLedger, nextCursor, nextSyncedAt, nextError);
+    const res = expectedLockOwner
+      ? this.conn()
+          .prepare(`
+            UPDATE indexer_state
+            SET last_ledger = ?, last_cursor = ?, last_synced_at = ?, last_error = ?
+            WHERE id = 'default' AND sync_lock_owner = ?
+          `)
+          .run(nextLedger, nextCursor, nextSyncedAt, nextError, expectedLockOwner)
+      : this.conn()
+          .prepare(`
+            UPDATE indexer_state
+            SET last_ledger = ?, last_cursor = ?, last_synced_at = ?, last_error = ?
+            WHERE id = 'default'
+          `)
+          .run(nextLedger, nextCursor, nextSyncedAt, nextError);
+
+    if (expectedLockOwner && Number(res.changes) === 0) {
+      throw new Error("Indexer lease lost; refusing stale checkpoint write.");
+    }
 
     return this.getIndexerState();
   }
@@ -755,7 +774,7 @@ export class SqliteStore implements OrbitStore {
     }
   }
 
-  async acquireIndexerLock(ttlMs: number): Promise<boolean> {
+  async acquireIndexerLock(ttlMs: number, ownerToken = "default"): Promise<boolean> {
     const db = this.conn();
     const nowIso = new Date().toISOString();
     const untilIso = new Date(Date.now() + ttlMs).toISOString();
@@ -763,18 +782,28 @@ export class SqliteStore implements OrbitStore {
       .prepare(
         `
         UPDATE indexer_state
-        SET sync_locked_until = ?
+        SET sync_locked_until = ?, sync_lock_owner = ?
         WHERE id = 'default'
           AND (sync_locked_until IS NULL OR sync_locked_until < ?)
       `
       )
-      .run(untilIso, nowIso);
+      .run(untilIso, ownerToken, nowIso);
     return Number(res.changes) === 1;
   }
 
-  async releaseIndexerLock(): Promise<void> {
-    this.conn()
-      .prepare("UPDATE indexer_state SET sync_locked_until = NULL WHERE id = 'default'")
-      .run();
+  async releaseIndexerLock(ownerToken?: string): Promise<void> {
+    if (ownerToken) {
+      this.conn()
+        .prepare(
+          "UPDATE indexer_state SET sync_locked_until = NULL, sync_lock_owner = NULL WHERE id = 'default' AND sync_lock_owner = ?"
+        )
+        .run(ownerToken);
+    } else {
+      this.conn()
+        .prepare(
+          "UPDATE indexer_state SET sync_locked_until = NULL, sync_lock_owner = NULL WHERE id = 'default'"
+        )
+        .run();
+    }
   }
 }

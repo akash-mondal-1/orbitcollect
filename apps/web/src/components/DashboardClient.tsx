@@ -119,6 +119,18 @@ export function DashboardClient() {
         if (!withdrawRecipient && vd.vault?.owner) {
           setWithdrawRecipient(vd.vault.owner);
         }
+      } else {
+        let errText = `Backend API returned HTTP ${vaultRes.status}.`;
+        try {
+          const body = (await vaultRes.json()) as { error?: string };
+          if (body.error) errText = body.error;
+        } catch {
+          // Keep status message
+        }
+        setBanner({
+          type: "error",
+          text: `${errText} You can still inspect live on-chain vault state and W... addresses in the Protocol 30 Proof Lab.`,
+        });
       }
       if (invRes.ok) {
         const idata = (await invRes.json()) as { invoices: InvoiceRecord[] };
@@ -408,9 +420,7 @@ export function DashboardClient() {
       <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#070b14]/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-cyan-500/30 bg-cyan-500/10 text-cyan-300">
-              <ShieldCheck className="h-5 w-5" />
-            </div>
+            <img src="/logo.svg" alt="ORBITCOLLECT" className="h-9 w-9 rounded-lg" />
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-base font-semibold tracking-tight text-white">
@@ -427,6 +437,13 @@ export function DashboardClient() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            <Link
+              href="/proof-lab"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/5 px-3 py-1.5 text-xs font-medium text-cyan-300 transition hover:border-cyan-400/50 hover:bg-cyan-500/15"
+            >
+              Proof Lab
+            </Link>
+
             <button
               type="button"
               onClick={handleSyncEvents}

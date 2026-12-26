@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import {
   fetchVaultTransferEvents,
   STELLAR_TESTNET_DEFAULTS,
@@ -22,6 +23,10 @@ export interface SyncReport {
   unmatchedCount: number;
   nextCursor: string | null;
   skippedDueToLock?: boolean;
+  gapDetected?: boolean;
+  gapStartLedger?: number;
+  gapEndLedger?: number;
+  warning?: string;
 }
 
 export function getEnvSyncConfig(): SyncConfig {
@@ -39,8 +44,8 @@ let inFlightSync: Promise<SyncReport> | null = null;
 
 /**
  * Synchronizes incoming SAC transfer events targeting the configured vault contract.
- * Uses both in-process deduplication and a database lease lock so concurrent
- * serverless invocations or workers never race on checkpoints.
+ * Uses in-process deduplication, a DB lease lock with a unique fencing owner token,
+ * and explicit warnings when Soroban RPC retention has pruned past the stored checkpoint.
  */
 export async function syncVaultEventsOnce(
   store: OrbitStore,
@@ -51,7 +56,8 @@ export async function syncVaultEventsOnce(
   }
 
   inFlightSync = (async () => {
-    const acquired = await store.acquireIndexerLock(30_000);
+    const lockOwner = crypto.randomUUID();
+    const acquired = await store.acquireIndexerLock(30_000, lockOwner);
     const state = await store.getIndexerState();
     if (!acquired) {
       return {
@@ -84,6 +90,14 @@ export async function syncVaultEventsOnce(
         lookbackLedgers: config.lookbackLedgers,
       });
 
+      const gapDetected =
+        state.lastLedger > 0 && state.lastLedger < res.oldestLedger;
+      const gapStartLedger = gapDetected ? state.lastLedger + 1 : undefined;
+      const gapEndLedger = gapDetected ? res.oldestLedger - 1 : undefined;
+      const warning = gapDetected
+        ? `Retention gap detected: ledgers ${gapStartLedger}..${gapEndLedger} are older than Soroban RPC oldestLedger (${res.oldestLedger}). Backfill requires an archive RPC provider.`
+        : undefined;
+
       let processedCount = 0;
       let duplicateCount = 0;
       let unmatchedCount = 0;
@@ -100,12 +114,15 @@ export async function syncVaultEventsOnce(
         state.lastLedger
       );
 
-      await store.updateIndexerState({
-        lastLedger: Math.max(maxEventLedger, res.latestLedger),
-        lastCursor: res.nextCursor,
-        lastSyncedAt: new Date().toISOString(),
-        lastError: null,
-      });
+      await store.updateIndexerState(
+        {
+          lastLedger: Math.max(maxEventLedger, res.latestLedger),
+          lastCursor: res.nextCursor,
+          lastSyncedAt: new Date().toISOString(),
+          lastError: warning ?? null,
+        },
+        lockOwner
+      );
 
       return {
         scannedFromLedger: startLedger ?? null,
@@ -116,15 +133,19 @@ export async function syncVaultEventsOnce(
         duplicateCount,
         unmatchedCount,
         nextCursor: res.nextCursor,
+        gapDetected,
+        gapStartLedger,
+        gapEndLedger,
+        warning,
       };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      await store.updateIndexerState({
-        lastError: message,
-      });
+      await store
+        .updateIndexerState({ lastError: message }, lockOwner)
+        .catch(() => {});
       throw err;
     } finally {
-      await store.releaseIndexerLock().catch(() => {});
+      await store.releaseIndexerLock(lockOwner).catch(() => {});
       inFlightSync = null;
     }
   })();

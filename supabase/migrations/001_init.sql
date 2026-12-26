@@ -65,11 +65,15 @@ CREATE TABLE IF NOT EXISTS indexer_state (
   last_cursor TEXT NULL,
   last_synced_at TIMESTAMPTZ NULL,
   last_error TEXT NULL,
-  sync_locked_until TIMESTAMPTZ NULL
+  sync_locked_until TIMESTAMPTZ NULL,
+  sync_lock_owner TEXT NULL
 );
 
 ALTER TABLE indexer_state
   ADD COLUMN IF NOT EXISTS sync_locked_until TIMESTAMPTZ NULL;
+
+ALTER TABLE indexer_state
+  ADD COLUMN IF NOT EXISTS sync_lock_owner TEXT NULL;
 
 CREATE TABLE IF NOT EXISTS audit_logs (
   id TEXT PRIMARY KEY,

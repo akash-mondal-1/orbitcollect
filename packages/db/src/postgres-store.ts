@@ -181,11 +181,15 @@ export class PostgresStore implements OrbitStore {
         last_cursor TEXT NULL,
         last_synced_at TIMESTAMPTZ NULL,
         last_error TEXT NULL,
-        sync_locked_until TIMESTAMPTZ NULL
+        sync_locked_until TIMESTAMPTZ NULL,
+        sync_lock_owner TEXT NULL
       );
 
       ALTER TABLE indexer_state
         ADD COLUMN IF NOT EXISTS sync_locked_until TIMESTAMPTZ NULL;
+
+      ALTER TABLE indexer_state
+        ADD COLUMN IF NOT EXISTS sync_lock_owner TEXT NULL;
 
       CREATE TABLE IF NOT EXISTS audit_logs (
         id TEXT PRIMARY KEY,
@@ -605,12 +609,15 @@ export class PostgresStore implements OrbitStore {
     };
   }
 
-  async updateIndexerState(patch: {
-    lastLedger?: number;
-    lastCursor?: string | null;
-    lastSyncedAt?: string;
-    lastError?: string | null;
-  }): Promise<IndexerStateRecord> {
+  async updateIndexerState(
+    patch: {
+      lastLedger?: number;
+      lastCursor?: string | null;
+      lastSyncedAt?: string;
+      lastError?: string | null;
+    },
+    expectedLockOwner?: string
+  ): Promise<IndexerStateRecord> {
     const current = await this.getIndexerState();
     const nextLedger = patch.lastLedger ?? current.lastLedger;
     const nextCursor =
@@ -620,14 +627,27 @@ export class PostgresStore implements OrbitStore {
     const nextError =
       patch.lastError !== undefined ? patch.lastError : current.lastError;
 
-    await this.pool.query(
-      `
-      UPDATE indexer_state
-      SET last_ledger = $1, last_cursor = $2, last_synced_at = $3, last_error = $4
-      WHERE id = 'default'
-      `,
-      [nextLedger, nextCursor, nextSyncedAt, nextError]
-    );
+    const res = expectedLockOwner
+      ? await this.pool.query(
+          `
+          UPDATE indexer_state
+          SET last_ledger = $1, last_cursor = $2, last_synced_at = $3, last_error = $4
+          WHERE id = 'default' AND sync_lock_owner = $5
+          `,
+          [nextLedger, nextCursor, nextSyncedAt, nextError, expectedLockOwner]
+        )
+      : await this.pool.query(
+          `
+          UPDATE indexer_state
+          SET last_ledger = $1, last_cursor = $2, last_synced_at = $3, last_error = $4
+          WHERE id = 'default'
+          `,
+          [nextLedger, nextCursor, nextSyncedAt, nextError]
+        );
+
+    if (expectedLockOwner && (res.rowCount ?? 0) === 0) {
+      throw new Error("Indexer lease lost; refusing stale checkpoint write.");
+    }
 
     return this.getIndexerState();
   }
@@ -724,23 +744,31 @@ export class PostgresStore implements OrbitStore {
     });
   }
 
-  async acquireIndexerLock(ttlMs: number): Promise<boolean> {
+  async acquireIndexerLock(ttlMs: number, ownerToken = "default"): Promise<boolean> {
     const res = await this.pool.query(
       `
       UPDATE indexer_state
-      SET sync_locked_until = NOW() + ($1::bigint * INTERVAL '1 millisecond')
+      SET sync_locked_until = NOW() + ($1::bigint * INTERVAL '1 millisecond'),
+          sync_lock_owner = $2
       WHERE id = 'default'
         AND (sync_locked_until IS NULL OR sync_locked_until < NOW())
       RETURNING id
       `,
-      [ttlMs]
+      [ttlMs, ownerToken]
     );
     return (res.rowCount ?? 0) === 1;
   }
 
-  async releaseIndexerLock(): Promise<void> {
-    await this.pool.query(
-      "UPDATE indexer_state SET sync_locked_until = NULL WHERE id = 'default'"
-    );
+  async releaseIndexerLock(ownerToken?: string): Promise<void> {
+    if (ownerToken) {
+      await this.pool.query(
+        "UPDATE indexer_state SET sync_locked_until = NULL, sync_lock_owner = NULL WHERE id = 'default' AND sync_lock_owner = $1",
+        [ownerToken]
+      );
+    } else {
+      await this.pool.query(
+        "UPDATE indexer_state SET sync_locked_until = NULL, sync_lock_owner = NULL WHERE id = 'default'"
+      );
+    }
   }
 }

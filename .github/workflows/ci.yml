@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+
+jobs:
+  app-and-postgres:
+    name: Build, Unit Tests & Live PostgreSQL Suite
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: orbitcollect_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies (lockfile)
+        run: npm ci
+
+      - name: Build shared workspace packages
+        run: npm run build:packages
+
+      - name: Apply Supabase/PostgreSQL schema migration
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d orbitcollect_test -f supabase/migrations/001_init.sql
+
+      - name: Run stellar-core unit tests
+        run: npm run test --workspace=packages/stellar-core
+
+      - name: Run db tests (SQLite + live PostgreSQL 16)
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/orbitcollect_test
+        run: npm run test --workspace=packages/db
+
+      - name: Typecheck web app
+        run: npm run test --workspace=apps/web
+
+      - name: Run full production build
+        run: npm run build
+
+      - name: Verify reproducible synthetic benchmark script
+        run: node scripts/benchmark.mjs
+
+  soroban-contract:
+    name: Soroban Vault Contract Tests & Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32v1-none
+
+      - name: Run Soroban contract unit tests
+        run: npm run test:contract
+
+      - name: Build WASM release artifact
+        run: cargo build --manifest-path contracts/vault/Cargo.toml --target wasm32v1-none --release

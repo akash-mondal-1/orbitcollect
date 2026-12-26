@@ -41,17 +41,20 @@ export interface OrbitStore {
   listWithdrawals(limit?: number): Promise<WithdrawalRecord[]>;
 
   getIndexerState(): Promise<IndexerStateRecord>;
-  updateIndexerState(patch: {
-    lastLedger?: number;
-    lastCursor?: string | null;
-    lastSyncedAt?: string;
-    lastError?: string | null;
-  }): Promise<IndexerStateRecord>;
+  updateIndexerState(
+    patch: {
+      lastLedger?: number;
+      lastCursor?: string | null;
+      lastSyncedAt?: string;
+      lastError?: string | null;
+    },
+    expectedLockOwner?: string
+  ): Promise<IndexerStateRecord>;
 
   listAuditLogs(limit?: number, entityId?: string): Promise<AuditLogRecord[]>;
   getDashboardMetrics(): Promise<DashboardMetrics>;
 
   consumeAuthNonce(nonce: string, expiresAtIso: string): Promise<boolean>;
-  acquireIndexerLock(ttlMs: number): Promise<boolean>;
-  releaseIndexerLock(): Promise<void>;
+  acquireIndexerLock(ttlMs: number, ownerToken?: string): Promise<boolean>;
+  releaseIndexerLock(ownerToken?: string): Promise<void>;
 }

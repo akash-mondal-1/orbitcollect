@@ -142,15 +142,26 @@ function defineStoreTests(label: string, createStore: () => OrbitStore) {
       assert.equal(await store.consumeAuthNonce(nonce, exp), true);
       assert.equal(await store.consumeAuthNonce(nonce, exp), false);
 
-      const lock1 = await store.acquireIndexerLock(30_000);
-      const lock2 = await store.acquireIndexerLock(30_000);
+      const lock1 = await store.acquireIndexerLock(30_000, "worker-a");
+      const lock2 = await store.acquireIndexerLock(30_000, "worker-b");
       assert.equal(lock1, true);
       assert.equal(lock2, false);
 
-      await store.releaseIndexerLock();
-      const lock3 = await store.acquireIndexerLock(30_000);
+      // Stale / wrong owner cannot overwrite checkpoint or release active lock
+      await assert.rejects(() =>
+        store.updateIndexerState({ lastLedger: 999999 }, "worker-b")
+      );
+      await store.releaseIndexerLock("worker-b");
+      assert.equal(await store.acquireIndexerLock(30_000, "worker-b"), false);
+
+      // Valid owner updates and releases cleanly
+      const updated = await store.updateIndexerState({ lastLedger: 12345 }, "worker-a");
+      assert.equal(updated.lastLedger, 12345);
+      await store.releaseIndexerLock("worker-a");
+
+      const lock3 = await store.acquireIndexerLock(30_000, "worker-b");
       assert.equal(lock3, true);
-      await store.releaseIndexerLock();
+      await store.releaseIndexerLock("worker-b");
     });
   });
 }

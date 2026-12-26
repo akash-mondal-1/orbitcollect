@@ -55,5 +55,20 @@ Implemented in [`apps/web/src/lib/auth.ts`](apps/web/src/lib/auth.ts):
 ## 5. Indexer & Database Integrity
 
 - **PostgreSQL / Supabase RLS:** [`supabase/migrations/001_init.sql`](supabase/migrations/001_init.sql) enables Row Level Security (`ENABLE ROW LEVEL SECURITY`) on all 6 tables with no permissive `anon`/`authenticated` policies, blocking Supabase PostgREST Data API exposure.
-- **Idempotency & Concurrency:** `payments.event_id` (`UNIQUE`), `invoices.muxed_id` (`UNIQUE`), and `invoices.muxed_address` (`UNIQUE`) enforce uniqueness at the database level. `syncVaultEventsOnce` acquires a DB lease lock (`sync_locked_until`) so concurrent serverless `/api/indexer/sync` calls do not race.
+- **Idempotency & Concurrency:** `payments.event_id` (`UNIQUE`), `invoices.muxed_id` (`UNIQUE`), and `invoices.muxed_address` (`UNIQUE`) enforce uniqueness at the database level. `syncVaultEventsOnce` acquires a DB lease lock (`sync_locked_until`) with a unique fencing owner token (`sync_lock_owner`), preventing stalled workers from overwriting newer checkpoints or releasing another worker's lock.
+- **Retention Gap Transparency:** If `indexer_state.last_ledger < rpc.oldestLedger`, `syncVaultEventsOnce` emits an explicit `gapDetected` warning and persists the message in `indexer_state.last_error` instead of silently hiding pruned history.
 - **Numeric Precision:** Stroop amounts use 64-bit `BIGINT` (returned as strings by `pg`) and `BigInt` arithmetic in TypeScript; `muxed_id` is stored as `TEXT` to support the full `uint64` range without JS `Number` precision loss.
+
+---
+
+## 6. Dependency Audit (`npm audit`, 2026-12-26)
+
+Running `npm audit --omit=dev` reported **35 advisories (`0 critical`, `15 high`, `8 moderate`, `12 low`)**, all originating from upstream Stellar ecosystem transitive dependencies:
+
+| Advisory Chain | Severity | Reachability & Decision |
+|---|---|---|
+| `@stellar/stellar-sdk@17.5.0 → axios (1.0.0–1.21.1)` | High | `npm audit fix --force` proposes downgrading `@stellar/stellar-sdk` to `15.0.0`, which **breaks Protocol 30 `W...` muxed contract address support** (added in `17.3.0`). ORBITCOLLECT passes only configured fixed RPC/Horizon URLs to `@stellar/stellar-sdk`. |
+| `@creit.tech/stellar-wallets-kit@2.8.0 → @hot-wallet/sdk → @near-js/crypto → secp256k1 → elliptic` | Low/Mod | `npm audit fix --force` proposes downgrading to `1.9.5` (breaking v2 API). ORBITCOLLECT does not invoke NEAR crypto signing paths. |
+| `@creit.tech/stellar-wallets-kit → @reown/appkit / @walletconnect/* → es-toolkit, zod` | High | Transitive WalletConnect/AppKit UI dependencies. ORBITCOLLECT does not call `es-toolkit` `template` compilation or pass untrusted schemas into AppKit. |
+
+We intentionally did **not** run `npm audit fix --force` blindly during feature freeze to preserve Protocol 30 compatibility. Re-evaluate upgrades as `@stellar/stellar-sdk` and `@creit.tech/stellar-wallets-kit` ship patched upstream releases.
